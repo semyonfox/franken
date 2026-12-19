@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_bg">#FFF0F2EE</color>
+    <color name="widget_text">#FF45483F</color>
+    <color name="widget_icon">#FF1B1C19</color>
+    <string name="widget_name">Franken search</string>
+    <string name="widget_desc">Search, voice search and a private tab from your home screen</string>
+    <string name="widget_hint">Search or type an address</string>
+    <string name="shortcut_new">New tab</string>
+    <string name="shortcut_private">New private tab</string>
+    <string name="shortcut_voice">Voice search</string>
+</resources>

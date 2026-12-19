@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the launcher icon as a circle, the adaptive foreground already keeps its glyph inside the middle two thirds -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="oval"><solid android:color="@color/brand" /></shape></item>
+    <item android:drawable="@drawable/ic_launcher_fg" />
+</layer-list>

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_tab" android:enabled="true" android:icon="@drawable/ic_widget_search"
+        android:shortcutShortLabel="@string/shortcut_new">
+        <intent android:action="ie.semyon.franken.NEW_TAB" android:targetPackage="ie.semyon.franken" android:targetClass="ie.semyon.franken.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="new_private" android:enabled="true" android:icon="@drawable/ic_widget_private"
+        android:shortcutShortLabel="@string/shortcut_private">
+        <intent android:action="ie.semyon.franken.NEW_PRIVATE" android:targetPackage="ie.semyon.franken" android:targetClass="ie.semyon.franken.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="voice" android:enabled="true" android:icon="@drawable/ic_widget_mic"
+        android:shortcutShortLabel="@string/shortcut_voice">
+        <intent android:action="ie.semyon.franken.VOICE" android:targetPackage="ie.semyon.franken" android:targetClass="ie.semyon.franken.MainActivity" />
+    </shortcut>
+</shortcuts>

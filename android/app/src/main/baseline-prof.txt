@@ -1,0 +1,7 @@
+# franken's own code is small and nearly all of it runs on the way to the first frame or the first page,
+# so the whole package goes in the startup profile, along with geckoview's java side. compose ships its own rules.
+# phones compile it during idle maintenance: about 5% off a cold start in tools/bench (cold_start_compiled)
+HSPLie/semyon/franken/**;->**(**)**
+Lie/semyon/franken/**;
+HSPLorg/mozilla/geckoview/**;->**(**)**
+Lorg/mozilla/geckoview/**;

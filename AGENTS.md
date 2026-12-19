@@ -1,0 +1,62 @@
+attribution: on
+
+# Franken
+
+An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origin built in. Package `ie.semyon.franken`. Based on the "Frankenbrowser" concept at the end of Juxtopposed's video "I Tested Every Mobile Browser to Find the BEST UI" (https://www.youtube.com/watch?v=FRqL5bRGd8o). The transcript is in `docs/transcript.md` and the planned feature list in `docs/FEATURES.md`.
+
+Only Claude models work on this project. No GPT Sol delegates.
+
+## Layout
+
+- `android/` is the Gradle project. All app code is in `android/app/src/main/java/ie/semyon/franken/`.
+- `android/tools/prepare-ublock.sh` downloads uBlock and Readability into `app/src/main/assets/ublock/`. That folder is gitignored, so run it once before the first build.
+- `android/tools/bench/` holds the startup and memory benchmarks. They run against the `bench` build type.
+- `scripts/boat/` builds and tests on boat.dev sandboxes.
+- `docs/HANDOFF.md` lists open work.
+
+## Building
+
+Don't compile on `server`. Build on a boat:
+
+```bash
+boat new --type large --no-snapshots --name franken --ttl 7200 --setup-file scripts/boat/boat-setup.sh --json
+BOAT=<id> scripts/boat/boat-build.sh out.apk               # bench, x86_64, for the emulator
+BOAT=<id> scripts/boat/boat-build.sh out.apk Release arm64-v8a  # phone build
+boat delete <id> --yes
+```
+
+- `--no-snapshots` means `boat stop` deletes the boat.
+- If setup says "Unknown AVD name", run `boat-setup2.sh` on the boat again.
+- `-Pabi=arm64-v8a` switches the GeckoView artifact. The default is x86_64.
+- Never touch boats that aren't Franken's.
+
+## Testing on the emulator
+
+- Open URLs with `adb shell am start -a android.intent.action.VIEW -n ie.semyon.franken/.MainActivity -d URL`.
+- A fresh install needs onboarding first: pick a search engine, then tap "Start browsing".
+- Each boat signs with its own debug key. A build from another boat needs `adb uninstall ie.semyon.franken` first.
+- Google and YouTube show a captcha on boat IPs. For media tests, serve local files instead: `python3 -m http.server`, reached from the emulator at `10.0.2.2`.
+- Private tabs set FLAG_SECURE, so their screenshots come out black. Read them with `uiautomator dump`.
+
+## Releasing
+
+The phone build is re-signed on `server` with the same debug key every time, so it installs as an update. A real release key hasn't been set up yet (see `docs/HANDOFF.md`).
+
+```bash
+BT=~/Android/Sdk/build-tools/37.0.0
+$BT/zipalign -c -P 16 4 in.apk
+$BT/apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out franken-X-arm64.apk in.apk
+$BT/apksigner verify --print-certs franken-X-arm64.apk   # sha-256 d5e997bd48229294237504180030abb74257863b65db6a1b1b9cc1b6b08b6d85
+```
+
+- Bump `versionCode` and `versionName` in `android/app/build.gradle.kts` first.
+- Before publishing, check `aapt2 dump badging` and that `baseline.prof` is in the APK.
+- Publish to the same share so the link stays the same: `python3 ~/server-stacks/fileshare/publish-file.py --expires-days 7 --replace-share share-HaerLCggWGkceLR7XC-UNy-K FILE`. Then check the download's sha256 and that `Range: bytes=0-0` returns 206. Link: https://fileshare.semyon.ie/app.apk.php?share=share-HaerLCggWGkceLR7XC-UNy-K
+- The running summary is the Seol page `skboGS--K5qVfpoR64TK4Q`. Its source is `~/.local/share/franken-bench/summary.md`. Update it with `seol replace skboGS--K5qVfpoR64TK4Q summary.md` after each release.
+
+## GeckoView facts learned the hard way
+
+- `appZygoteProcessEnabled(true)` breaks the H.264 decoder, and MP4 then fails with NS_ERROR_DOM_MEDIA_METADATA_ERR. Leave it off.
+- An error page served from `onLoadError` can call `document.addCertException(isTemporary)` and `document.reloadWithHttpsOnlyException()`.
+- HTTPS-only mode doesn't upgrade IP addresses, but it does upgrade single-label and nip.io hosts.
+- uBlock runs in private tabs.

@@ -1,0 +1,200 @@
+// franken bridge: lets the app drive ublock through geckoview native messaging.
+// this file is added to ublock's background page by tools/prepare-ublock.sh,
+// ublock itself is otherwise unmodified.
+
+import µb from './background.js';
+
+const DEFAULT_LISTS = [
+    'user-filters',
+    'ublock-filters', 'ublock-badware', 'ublock-privacy', 'ublock-unbreak',
+    'ublock-quick-fixes', 'easylist', 'easyprivacy', 'urlhaus-1', 'plowe-0',
+];
+// cookie notices: fanboy-cookiemonster and adguard-cookies are the main lists, the ublock-cookies-* ones only patch them
+const BASE = [
+    ...DEFAULT_LISTS, 'adguard-spyware-url', 'adguard-mobile-app-banners',
+    'fanboy-cookiemonster', 'ublock-cookies-easylist', 'adguard-cookies', 'ublock-cookies-adguard',
+];
+const LISTS = {
+    standard: BASE,
+    strict: [
+        ...BASE,
+        'adguard-mobile', 'ublock-annoyances', 'easylist-annoyances', 'easylist-chat',
+        'easylist-newsletters', 'easylist-notifications', 'adguard-popup-overlays',
+        'fanboy-ai-suggestions',
+    ],
+};
+
+const blockedFor = url => {
+    let blocked = 0;
+    for (const store of µb.pageStores.values()) {
+        if (store.rawURL === url) {
+            blocked = Math.max(blocked, store.counts.blocked.any);
+        }
+    }
+    return blocked;
+};
+
+const DARK_CSS = `html { filter: invert(1) hue-rotate(180deg) !important; background: #fff !important; }
+img, video, picture, canvas, svg image, iframe, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }`;
+
+// start.js uses top-level await, so isReadyPromise may not exist yet when this module runs
+const whenReady = () => new Promise(resolve => {
+    const check = () => µb.isReadyPromise ? resolve(µb.isReadyPromise) : setTimeout(check, 50);
+    check();
+});
+
+// collapsed sections (wikipedia's mobile skin, any details-style accordion) are hidden until found, still part of the
+// article but readability drops anything hidden, so they're opened up in the copy it reads
+const OPEN_JS = `const franken_open = d => { for (const e of d.querySelectorAll('[hidden="until-found"]')) { e.removeAttribute('hidden'); } return d; };`;
+
+// rebuilds the page as a clean article, Readability.js is loaded into the same content script sandbox first
+const READER_JS = `(() => {
+    const article = new Readability(franken_open(document.cloneNode(true))).parse();
+    if (!article || !article.content) { return false; }
+    const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+    const meta = [article.byline, article.siteName].filter(Boolean).map(esc).join(' · ');
+    document.documentElement.innerHTML = '<head><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + esc(article.title) + '</title><style>'
+        + ':root{color-scheme:light dark}body{max-width:40em;margin:0 auto;padding:24px 20px 120px;font:19px/1.6 Georgia,serif;color:#1c1c1c;background:#fbfaf6}'
+        + 'h1{font:700 1.5em/1.25 sans-serif;margin:0 0 .4em}.meta{font:14px sans-serif;opacity:.65;margin-bottom:2em}'
+        + 'img,video,figure{max-width:100%;height:auto}a{color:#1f8a5b}pre{overflow:auto}table{display:block;overflow:auto}'
+        + '@media (prefers-color-scheme:dark){body{color:#e4e4e0;background:#141614}a{color:#5fc896}}'
+        + '</style></head><body><h1>' + esc(article.title) + '</h1><div class="meta">' + meta + '</div>' + article.content + '</body>';
+    window.scrollTo(0, 0);
+    return true;
+})()`;
+
+// the article as a list of paragraphs for read aloud. containers that hold paragraphs are skipped so their
+// paragraphs are read once. code, tables and footnote markers are left out, they make no sense spoken
+const TEXT_JS = `(() => {
+    const article = new Readability(franken_open(document.cloneNode(true))).parse();
+    if (!article || !article.content) { return null; }
+    const doc = new DOMParser().parseFromString(article.content, 'text/html');
+    for (const e of doc.querySelectorAll('table, pre, sup.reference, sup.noprint')) { e.remove(); }
+    const parts = [];
+    for (const el of doc.body.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption')) {
+        if (el.querySelector('p,li,blockquote')) { continue; }
+        const t = el.textContent.replace(/\\[(\\d+|[a-z]|citation needed)\\]/g, '').replace(/\\s+/g, ' ').trim();
+        if (t) { parts.push(t); }
+    }
+    return { title: article.title || document.title, parts };
+})()`;
+
+const activeTab = async () => (await browser.tabs.query({ active: true }))[0];
+
+const handle = async msg => {
+    await whenReady();
+    switch (msg.type) {
+    case 'stats':
+        return { blocked: blockedFor(msg.url), trusted: µb.trustedSites.isTrusted(msg.url) };
+    case 'setTrusted':
+        µb.toggleTrustedStatus(msg.url, '', msg.trusted);
+        return { trusted: µb.trustedSites.isTrusted(msg.url) };
+    case 'setLevel': {
+        const want = LISTS[msg.level] ?? LISTS.standard;
+        const have = new Set(µb.selectedFilterLists);
+        if (want.length === have.size && want.every(k => have.has(k))) {
+            return { changed: false };
+        }
+        await µb.applyFilterListSelection({ toSelect: want, merge: false });
+        await µb.loadFilterLists();
+        return { changed: true };
+    }
+    case 'pick': {
+        const tab = await activeTab();
+        if (!tab) { return { ok: false }; }
+        await µb.elementPickerExec(tab.id, 0);
+        return { ok: true };
+    }
+    case 'resetHidden': {
+        // drops the cosmetic filters the picker saved for this hostname
+        const { content } = await µb.loadUserFilters();
+        const prefix = `${msg.hostname}##`;
+        const kept = content.split('\n').filter(l => !l.startsWith(prefix));
+        const removed = content.split('\n').length - kept.length;
+        if (removed > 0) {
+            await µb.saveUserFilters(kept.join('\n'));
+            await µb.loadFilterLists();
+        }
+        return { removed };
+    }
+    case 'dark': {
+        const tab = await activeTab();
+        if (!tab) { return { ok: false }; }
+        if (msg.on) {
+            await browser.tabs.insertCSS(tab.id, { code: DARK_CSS, allFrames: false, runAt: 'document_start', cssOrigin: 'user' });
+        } else {
+            await browser.tabs.removeCSS(tab.id, { code: DARK_CSS, allFrames: false, cssOrigin: 'user' });
+        }
+        return { ok: true };
+    }
+    case 'reader': {
+        const tab = await activeTab();
+        if (!tab) { return { ok: false, error: 'no active tab' }; }
+        if (!msg.on) {
+            await browser.tabs.reload(tab.id);
+            return { ok: true };
+        }
+        await browser.tabs.executeScript(tab.id, { file: '/js/Readability.js' });
+        const [ok] = await browser.tabs.executeScript(tab.id, { code: OPEN_JS + READER_JS });
+        return ok === true ? { ok: true } : { ok: false, error: `no article (${typeof ok})` };
+    }
+    case 'text': {
+        const tab = await activeTab();
+        if (!tab) { return { error: 'no active tab' }; }
+        await browser.tabs.executeScript(tab.id, { file: '/js/Readability.js' });
+        const [article] = await browser.tabs.executeScript(tab.id, { code: OPEN_JS + TEXT_JS });
+        return article ?? { error: 'no article' };
+    }
+    default:
+        return { error: `unknown ${msg.type}` };
+    }
+};
+
+// google's eu consent form breaks under the filter lists, which locks people out of google and the chrome web store.
+// trusted once on first run, so the user can still turn blocking back on there
+const DEFAULT_TRUSTED = ['https://consent.google.com/', 'https://consent.youtube.com/'];
+whenReady().then(() => {
+    if (localStorage.getItem('franken-defaults') === '1') { return; }
+    for (const url of DEFAULT_TRUSTED) { µb.toggleTrustedStatus(url, '', true); }
+    localStorage.setItem('franken-defaults', '1');
+});
+
+// without a selfie ublock rebuilds its whole engine from the lists on every start, about a second longer on a phone.
+// it writes one 53s after the lists change, which a short mobile session never reaches (open a link, read, leave),
+// so the next cold start pays again. 15s still keeps the write off the first page load
+const SELFIE_DELAY_S = 15;
+let appPort = null;
+whenReady().then(() => {
+    µb.hiddenSettings.selfieDelayInSeconds = SELFIE_DELAY_S;
+    // a selfie cut short (the process was killed mid write) fails to load without being marked invalid, so ublock
+    // never writes a new one and every start rebuilds from the lists. mark it so the timer below replaces it
+    if (!String(µb.supportStats.allReadyAfter).includes('selfie') && !µb.selfieIsInvalid) {
+        µb.selfieManager.destroy();
+    }
+    setTimeout(() => {
+        if (!µb.selfieIsInvalid) { return; }
+        const t0 = Date.now();
+        µb.selfieManager.create().then(() => appPort?.postMessage({ type: 'selfie', ms: Date.now() - t0 }));
+    }, SELFIE_DELAY_S * 1000);
+});
+
+// the app may not have registered its message delegate yet when ublock starts, so retry
+let attempts = 0;
+const connect = () => {
+    const port = browser.runtime.connectNative('franken');
+    appPort = port;
+    port.onMessage.addListener(async msg => {
+        let result;
+        try {
+            result = await handle(msg);
+        } catch (e) {
+            result = { error: String(e) };
+        }
+        port.postMessage({ id: msg.id, result });
+    });
+    port.onDisconnect.addListener(() => {
+        if (attempts++ < 30) { setTimeout(connect, 1000); }
+    });
+    whenReady().then(() => port.postMessage({ type: 'ready', after: µb.supportStats.allReadyAfter }));
+};
+connect();
