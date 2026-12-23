@@ -13,6 +13,8 @@ private val Dark = darkColorScheme(
     primaryContainer = Color(0xFF1F5C3E),
     onPrimaryContainer = Color(0xFFBFF2D4),
     secondary = Color(0xFF9DD3B4),
+    secondaryContainer = Color(0xFF214635),
+    onSecondaryContainer = Color(0xFFC1F0D4),
     background = Color(0xFF121412),
     onBackground = Color(0xFFE6E8E4),
     surface = Color(0xFF1B1E1B),
@@ -33,6 +35,8 @@ private val Light = lightColorScheme(
     primaryContainer = Color(0xFFC6EFD8),
     onPrimaryContainer = Color(0xFF00210F),
     secondary = Color(0xFF3F6B52),
+    secondaryContainer = Color(0xFFDCEEE3),
+    onSecondaryContainer = Color(0xFF174B31),
     background = Color(0xFFF7F7F5),
     onBackground = Color(0xFF1A1C1A),
     surface = Color(0xFFFFFFFF),
@@ -50,13 +54,13 @@ private val Light = lightColorScheme(
 val PrivateTint = Color(0xFF7E57C2)
 
 @Composable
-fun FrankenTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun FrankenTheme(mode: ThemeMode, content: @Composable (Boolean) -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    MaterialTheme(colorScheme = if (dark) Dark else Light, content = content)
+    MaterialTheme(colorScheme = if (dark) Dark else Light) { content(dark) }
 }
 
 // stable colour per site for monogram tiles, so no favicon request is ever made

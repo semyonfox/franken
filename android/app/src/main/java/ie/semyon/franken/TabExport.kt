@@ -53,12 +53,10 @@ private const val MAX_INLINE_CHARS = 100_000
 // a pasted list longer than this is almost certainly a mistake, and every tab costs memory and a line in state.json
 private const val MAX_PASTED_LINKS = 1000
 
-private fun isWebUrl(url: String) = url.startsWith("http://") || url.startsWith("https://")
-
 private fun tabCount(n: Int) = if (n == 1) "1 tab" else "$n tabs"
 
 // normal tabs only. private tabs never leave the browser this way
-private fun exportableTabs(b: Browser): List<Tab> = b.store.tabs.filter { !it.private && isWebUrl(it.url) }
+private fun exportableTabs(b: Browser): List<Tab> = b.store.tabs.filter { !it.private && !it.custom && isHttp(it.url) }
 
 private val SPACES = Regex("\\s+")
 private val MD_SPECIAL = Regex("[\\\\\\[\\]]")
@@ -134,9 +132,11 @@ private fun copyTabList(b: Browser, format: TabListFormat) {
 // ---- open a pasted list --------------------------------------------------------------------
 
 // [title](url), with one level of brackets allowed inside the url. an image link is not a page to open
-private val MD_LINK = Regex("""(?<!!)\[((?:[^\]\\]|\\.)*)\]\(\s*<?(https?://(?:[^()\s<>]|\([^()\s]*\))+)>?[^)]*\)""")
+private val PASTED_LINK = Regex(
+    """(?<!!)\[((?:[^\]\\]|\\.)*)\]\(\s*<?(https?://(?:[^()\s<>]|\([^()\s]*\))+)>?[^)]*\)|https?://[^\s<>"']+""",
+    RegexOption.IGNORE_CASE,
+)
 private val MD_IMAGE = Regex("""!\[[^\]]*\]\([^)]*\)""")
-private val BARE_URL = Regex("""https?://[^\s<>"']+""")
 // a line that is only a domain, with or without a path. the same test the address bar uses
 private val BARE_HOST = Regex("""^[^/\s:@]+\.[a-zA-Z]{2,}(:\d+)?(/\S*)?$""")
 private val LIST_MARKER = Regex("""^([-*+\u2022]|\d+[.)])\s+""")
@@ -153,21 +153,18 @@ private fun trimUrl(found: String): String {
 fun parseLinks(text: String): List<Link> {
     val out = LinkedHashMap<String, Link>()
     fun add(url: String, title: String) {
-        if (url !in out) out[url] = Link(url, title)
+        val normal = url.substringBefore(':').lowercase() + url.substring(url.indexOf(':'))
+        if (normal !in out) out[normal] = Link(normal, title)
     }
     text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
-        val md = MD_LINK.findAll(line).toList()
-        if (md.isNotEmpty()) {
-            md.forEach { m ->
+        for (m in PASTED_LINK.findAll(line.replace(MD_IMAGE, " "))) {
+            if (m.groups[2] != null) {
                 val title = m.groupValues[1].replace(MD_ESCAPED) { it.groupValues[1] }.trim()
-                add(m.groupValues[2], if (isWebUrl(title)) "" else title)
+                add(m.groupValues[2], if (isHttp(title)) "" else title)
+            } else {
+                val url = trimUrl(m.value)
+                if (url.substringAfter("://").isNotEmpty()) add(url, "")
             }
-            return@forEach
-        }
-        val urls = BARE_URL.findAll(line.replace(MD_IMAGE, " ")).map { trimUrl(it.value) }.filter { it.length > "https://".length }.toList()
-        if (urls.isNotEmpty()) {
-            urls.forEach { add(it, "") }
-            return@forEach
         }
         val host = line.replace(LIST_MARKER, "")
         if (BARE_HOST.matches(host)) add("https://$host", "")
@@ -219,8 +216,8 @@ fun dedupeKey(url: String): String {
 private fun duplicateTabs(b: Browser, private: Boolean): List<Tab> {
     val active = b.active
     val keepLast = compareBy<Tab>({ it === active }, { it.pinned }, { it.lastUsed })
-    return b.store.tabs.filter { it.private == private && !it.isBlank }
-        .groupBy { dedupeKey(it.url) }.values
+    return b.store.tabs.filter { it.private == private && !it.custom && !it.isBlank }
+        .groupBy { it.group to dedupeKey(it.url) }.values
         .flatMap { same -> same.sortedWith(keepLast).dropLast(1) }
 }
 

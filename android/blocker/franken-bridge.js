@@ -1,7 +1,14 @@
 // franken bridge: lets the app drive ublock through geckoview native messaging.
 // this file is added to ublock's background page by tools/prepare-ublock.sh,
-// ublock itself is otherwise unmodified.
+// ublock itself is otherwise unmodified. it loads ahead of ublock's start.js, so everything it wraps below is wrapped
+// before ublock starts. the imports are start.js's own, in its order
 
+import './vapi-common.js';
+import './vapi-background.js';
+import './vapi-background-ext.js';
+import './commands.js';
+import './messaging.js';
+import './storage.js';
 import µb from './background.js';
 
 const DEFAULT_LISTS = [
@@ -24,6 +31,12 @@ const LISTS = {
     ],
 };
 
+// true when the level's lists are the ones selected, no more and no fewer
+const isLevel = name => {
+    const have = new Set(µb.selectedFilterLists);
+    return LISTS[name].length === have.size && LISTS[name].every(k => have.has(k));
+};
+
 const blockedFor = url => {
     let blocked = 0;
     for (const store of µb.pageStores.values()) {
@@ -37,7 +50,7 @@ const blockedFor = url => {
 const DARK_CSS = `html { filter: invert(1) hue-rotate(180deg) !important; background: #fff !important; }
 img, video, picture, canvas, svg image, iframe, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }`;
 
-// start.js uses top-level await, so isReadyPromise may not exist yet when this module runs
+// start.js hasn't run yet when this module does, so there's no isReadyPromise at first
 const whenReady = () => new Promise(resolve => {
     const check = () => µb.isReadyPromise ? resolve(µb.isReadyPromise) : setTimeout(check, 50);
     check();
@@ -90,12 +103,9 @@ const handle = async msg => {
         µb.toggleTrustedStatus(msg.url, '', msg.trusted);
         return { trusted: µb.trustedSites.isTrusted(msg.url) };
     case 'setLevel': {
-        const want = LISTS[msg.level] ?? LISTS.standard;
-        const have = new Set(µb.selectedFilterLists);
-        if (want.length === have.size && want.every(k => have.has(k))) {
-            return { changed: false };
-        }
-        await µb.applyFilterListSelection({ toSelect: want, merge: false });
+        const level = Object.hasOwn(LISTS, msg.level) ? msg.level : 'standard';
+        if (isLevel(level)) { return { changed: false }; }
+        await µb.applyFilterListSelection({ toSelect: LISTS[level], merge: false });
         await µb.loadFilterLists();
         return { changed: true };
     }
@@ -144,6 +154,12 @@ const handle = async msg => {
         await browser.tabs.executeScript(tab.id, { file: '/js/Readability.js' });
         const [article] = await browser.tabs.executeScript(tab.id, { code: OPEN_JS + TEXT_JS });
         return article ?? { error: 'no article' };
+    }
+    case 'offline': {
+        const tab = await activeTab();
+        if (!tab) { return { error: 'no active tab' }; }
+        const [page] = await browser.tabs.executeScript(tab.id, { file: '/js/franken-offline.js' });
+        return page ?? { error: 'nothing came back' };
     }
     default:
         return { error: `unknown ${msg.type}` };
@@ -195,6 +211,24 @@ const connect = () => {
     port.onDisconnect.addListener(() => {
         if (attempts++ < 30) { setTimeout(connect, 1000); }
     });
-    whenReady().then(() => port.postMessage({ type: 'ready', after: µb.supportStats.allReadyAfter }));
+    const tell = type => port.postMessage({
+        type,
+        after: `${Date.now() - vAPI.T0} ms${fromSelfie ? ' (selfie)' : ''}`,
+        level: Object.keys(LISTS).find(isLevel),
+    });
+    filtering.then(() => tell('ready'));
 };
+let fromSelfie = false;
+const { load } = µb.selfieManager;
+µb.selfieManager.load = async (...args) => (fromSelfie = await load(...args));
+// ublock adds this listener right after it lets go of the requests it held, so from here on it filters
+const filtering = new Promise(resolve => {
+    const { addListener } = vAPI.net;
+    vAPI.net.addListener = function(which, ...rest) {
+        addListener.call(this, which, ...rest);
+        if (which !== 'onHeadersReceived') { return; }
+        vAPI.net.addListener = addListener;
+        resolve();
+    };
+});
 connect();

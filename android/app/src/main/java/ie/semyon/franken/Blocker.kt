@@ -1,13 +1,22 @@
 package ie.semyon.franken
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONObject
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
+
+// the bridge's name for a level
+private val BlockLevel.id get() = name.lowercase()
 
 /**
  * Native ad block. uBlock Origin runs inside Gecko as a hidden built-in extension,
@@ -16,6 +25,9 @@ import org.mozilla.geckoview.WebExtensionController
 class Blocker(private val runtime: GeckoRuntime) {
     var ready by mutableStateOf(false)
         private set
+    // a page is waiting at the gate, for a note on screen
+    var holding by mutableStateOf(false)
+        private set
     private var ext: WebExtension? = null
     private var port: WebExtension.Port? = null
     private var nextId = 1
@@ -23,32 +35,137 @@ class Blocker(private val runtime: GeckoRuntime) {
     private val queued = ArrayList<JSONObject>()
     private var level: BlockLevel = BlockLevel.STANDARD
 
+    private class Waiter(val result: GeckoResult<AllowOrDeny>, val failed: () -> Unit) {
+        // how far ublock got while this page waited, 1 is connected and 2 is ready
+        var stage = 0
+    }
+    private val waiting = ArrayList<Waiter>()
+    // the level ublock has confirmed over the current port, null while it's still loading lists
+    private var active: BlockLevel? = null
+    // the level ublock was asked for and hasn't answered yet
+    private var asked: BlockLevel? = null
+    private var installing = false
+    private var switching = false
+    // a late answer can still come in while ublock is being turned off
+    private val filtered get() = level == BlockLevel.OFF || !switching && active == level
+    private val main = Handler(Looper.getMainLooper())
+
     fun install(initial: BlockLevel) {
         level = initial
+        load()
+    }
+
+    /**
+     * Holds a page until ublock filters with the chosen lists. Allows at once when it already does or blocking is off.
+     * Denies when ublock gets no further for GATE_MS or as soon as it's known to have failed, then runs [failed] so the
+     * page can say so. Connecting and getting ready each restart that wait once, so it's never over three times GATE_MS.
+     * Asking again tries again, so only do that from a tap. Main thread only, after the session is open: gecko starts
+     * extensions when the first one opens.
+     */
+    fun gate(failed: () -> Unit): GeckoResult<AllowOrDeny> {
+        if (filtered) return GeckoResult.allow()
+        Perf.mark("blocker_gate", "hold")
+        val w = Waiter(GeckoResult(), failed)
+        waiting += w
+        holding = true
+        startTimer(w)
+        // these do nothing while they're already under way, so it only matters after a failure
+        if (ext == null) load() else { applyEnabled(); sync() }
+        return w.result
+    }
+
+    // gecko starts extensions when the first session opens, so this opens one nobody sees until ublock is up
+    private var starter: GeckoSession? = null
+
+    fun warmUp() {
+        if (ready || starter != null || level == BlockLevel.OFF) return
+        starter = GeckoSession().also { it.open(runtime); it.setActive(false) }
+    }
+
+    private fun closeStarter() {
+        starter?.close()
+        starter = null
+    }
+
+    private fun startTimer(w: Waiter) {
+        main.removeCallbacksAndMessages(w)
+        main.postAtTime({ settle(listOf(w), false) }, w, SystemClock.uptimeMillis() + GATE_MS)
+    }
+
+    // a stage only counts the first time, or a port that keeps dropping could hold a page forever
+    private fun reached(stage: Int) = waiting.filter { it.stage < stage }.forEach {
+        it.stage = stage
+        startTimer(it)
+    }
+
+    private fun settle(waiters: List<Waiter>, ok: Boolean) {
+        // these callbacks hold on to pages. the messages stay queued, one can be a site's saved choice
+        if (!ok && !ready) pending.clear()
+        if (waiters.isEmpty()) return
+        Perf.mark("blocker_gate", if (ok) "open" else "denied")
+        waiting -= waiters.toSet()
+        holding = waiting.isNotEmpty()
+        waiters.forEach {
+            main.removeCallbacksAndMessages(it)
+            // never an exception, gecko loads the page anyway when a page's own navigation gets one
+            it.result.complete(if (ok) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+            if (!ok) it.failed()
+        }
+    }
+
+    private fun fail(why: String, err: Throwable? = null) {
+        Log.e(TAG, why, err)
+        active = null
+        closeStarter()
+        settle(waiting.toList(), false)
+    }
+
+    private fun load() {
+        if (installing) return
+        installing = true
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/ublock/", "uBlock0@raymondhill.net")
             .accept({ e ->
-                if (e == null) return@accept
+                installing = false
+                if (e == null) return@accept fail("ublock install returned nothing")
                 ext = e
+                Perf.mark("blocker_installed")
                 e.setMessageDelegate(delegate, "franken")
                 applyEnabled()
-            }, { err -> Log.e(TAG, "ublock install failed", err) })
+            }, { err -> installing = false; fail("ublock install failed", err) })
+    }
+
+    // nothing sent over the old port gets an answer any more. what's still queued goes to the next one
+    private fun drop() {
+        port = null
+        ready = false
+        active = null
+        asked = null
+        pending.keys.retainAll(queued.map { it.optInt("id") }.toSet())
     }
 
     private val delegate = object : WebExtension.MessageDelegate {
         override fun onConnect(p: WebExtension.Port) {
             Perf.mark("blocker_connect")
+            drop()
             port = p
+            reached(1)
             p.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    if (this@Blocker.port !== port) return
                     val m = message as? JSONObject ?: return
                     if (m.optString("type") == "selfie") { Perf.mark("blocker_selfie", m.optInt("ms")); return }
                     if (m.optString("type") == "ready") {
                         Perf.mark("blocker_ready", m.optString("after").replace(" ", "_"))
                         ready = true
-                        call(JSONObject().put("type", "setLevel").put("level", levelName())) {
-                            Perf.mark("blocker_level", if (it.optBoolean("changed")) "changed" else "same")
+                        closeStarter()
+                        reached(2)
+                        // nearly always the level from last time, which saves a round trip before the page can open
+                        if (!switching && asked == null && m.optString("level") == level.id) {
+                            active = level
+                            settle(waiting.toList(), true)
                         }
+                        sync()
                         queued.forEach { port.postMessage(it) }
                         queued.clear()
                         return
@@ -59,16 +176,27 @@ class Blocker(private val runtime: GeckoRuntime) {
 
                 override fun onDisconnect(port: WebExtension.Port) {
                     Perf.mark("blocker_disconnect")
-                    if (this@Blocker.port === port) {
-                        this@Blocker.port = null
-                        ready = false
-                    }
+                    if (this@Blocker.port === port) drop()
                 }
             })
         }
     }
 
-    private fun levelName() = if (level == BlockLevel.STRICT) "strict" else "standard"
+    // the answer comes once the lists are loaded. one at a time: ublock would call a level unchanged as soon as it's
+    // picked, even with its lists still loading for an earlier request
+    private fun sync() {
+        if (!ready || switching || asked != null || filtered) return
+        val want = level
+        asked = want
+        active = null
+        call(JSONObject().put("type", "setLevel").put("level", want.id)) {
+            asked = null
+            if (!it.has("changed")) return@call fail("ublock couldn't set its lists: ${it.optString("error")}")
+            Perf.mark("blocker_level", if (it.optBoolean("changed")) "changed" else "same")
+            active = want
+            if (filtered) settle(waiting.toList(), true) else sync()
+        }
+    }
 
     private fun call(msg: JSONObject, onResult: (JSONObject) -> Unit = {}) {
         val id = nextId++
@@ -81,17 +209,32 @@ class Blocker(private val runtime: GeckoRuntime) {
     fun setLevel(l: BlockLevel) {
         level = l
         applyEnabled()
-        if (l != BlockLevel.OFF) call(JSONObject().put("type", "setLevel").put("level", levelName()))
+        sync()
+        if (filtered) settle(waiting.toList(), true)
     }
 
     // off means the extension is disabled outright, so it costs nothing
     private fun applyEnabled() {
         val e = ext ?: return
         val ctl = runtime.webExtensionController
-        val wantOn = level != BlockLevel.OFF
-        val isOn = e.metaData.enabled
-        if (wantOn && !isOn) ctl.enable(e, WebExtensionController.EnableSource.APP).accept { it?.let { n -> ext = n } }
-        if (!wantOn && isOn) ctl.disable(e, WebExtensionController.EnableSource.APP).accept { it?.let { n -> ext = n } }
+        val on = level != BlockLevel.OFF
+        if (switching || e.metaData.enabled == on) return
+        switching = true
+        active = null
+        val source = WebExtensionController.EnableSource.APP
+        val change = if (on) ctl.enable(e, source) else ctl.disable(e, source)
+        change.accept({ n ->
+            switching = false
+            if (n != null) ext = n
+            if (!on) {
+                pending.clear()
+                closeStarter()
+                drop()
+            }
+            // the level can change again before gecko is done
+            if (on != (level != BlockLevel.OFF)) applyEnabled()
+            sync()
+        }, { err -> switching = false; fail("ublock couldn't be turned ${if (on) "on" else "off"}", err) })
     }
 
     fun stats(url: String, onResult: (blocked: Int, trusted: Boolean) -> Unit) {
@@ -123,9 +266,16 @@ class Blocker(private val runtime: GeckoRuntime) {
             done(r.optString("title"), (0 until (a?.length() ?: 0)).map { a!!.optString(it) }.filter { it.isNotBlank() })
         }
 
+    // the page as one html file, and the address it was made from
+    fun offlineCopy(done: (html: String?, url: String, error: String?) -> Unit) =
+        call(JSONObject().put("type", "offline")) {
+            done(it.optString("html").ifEmpty { null }, it.optString("url"), it.optString("error").ifBlank { null })
+        }
+
     val version: String get() = ext?.metaData?.version ?: "not loaded"
 
     companion object {
         private const val TAG = "FrankenBlocker"
+        private const val GATE_MS = 30_000L
     }
 }

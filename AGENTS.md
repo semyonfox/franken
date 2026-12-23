@@ -2,7 +2,7 @@ attribution: on
 
 # Franken
 
-An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origin built in. Package `ie.semyon.franken`. Based on the "Frankenbrowser" concept at the end of Juxtopposed's video "I Tested Every Mobile Browser to Find the BEST UI" (https://www.youtube.com/watch?v=FRqL5bRGd8o). The transcript is in `docs/transcript.md` and the planned feature list in `docs/FEATURES.md`.
+An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origin built in. Package `ie.semyon.franken`. Based on the "Frankenbrowser" concept at the end of Juxtopposed's video "I Tested Every Mobile Browser to Find the BEST UI" (https://www.youtube.com/watch?v=FRqL5bRGd8o). The planned feature list is in `docs/FEATURES.md`.
 
 Only Claude models work on this project. No GPT Sol delegates.
 
@@ -25,6 +25,9 @@ BOAT=<id> scripts/boat/boat-build.sh out.apk Release arm64-v8a  # phone build
 boat delete <id> --yes
 ```
 
+- The boat has no JDK or Android SDK. Copy them from `server` before the first build, then unpack in the boat's home folder:
+  `cd ~; tar czf and.tgz Android/jdk Android/Sdk/build-tools/36.0.0 Android/Sdk/build-tools/37.0.0 Android/Sdk/platforms/android-37.2 Android/Sdk/licenses`
+- Read "tried and dropped" in `docs/HANDOFF.md` before any speed work.
 - `--no-snapshots` means `boat stop` deletes the boat.
 - If setup says "Unknown AVD name", run `boat-setup2.sh` on the boat again.
 - `-Pabi=arm64-v8a` switches the GeckoView artifact. The default is x86_64.

@@ -42,12 +42,16 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
@@ -65,6 +69,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -90,14 +95,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -309,8 +317,9 @@ fun PrivateLock(b: Browser, visible: Boolean) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // only prompt when the lock is what's on screen, not while the switcher covers it
-        LaunchedEffect(visible) { if (visible) b.activity.unlockPrivate() }
+        // only prompt when the lock is what's on screen, not while the switcher covers it. the widget asks again when
+        // a cancelled prompt left the lock up
+        LaunchedEffect(visible, b.activity.privateSearchRequest) { if (visible) b.activity.unlockPrivate() }
         Icon(Icons.Outlined.Lock, null, Modifier.size(44.dp), tint = PrivateTint)
         Spacer(Modifier.height(12.dp))
         Text("Private tabs are locked", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -328,7 +337,7 @@ private fun TabSearchResults(b: Browser, private: Boolean, query: String, open: 
     // url covers the host, pinned and inactive tabs are included since the point is finding anything
     val matches by remember(private, query) {
         derivedStateOf {
-            b.store.tabs.filter { it.private == private && (it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)) }
+            b.tabsIn(private).filter { it.title.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true) }
         }
     }
     var groupFor by remember { mutableStateOf<Tab?>(null) }
@@ -615,14 +624,15 @@ fun SavedList(b: Browser, close: () -> Unit) {
         items(list.toList(), key = { it.url }) { l ->
             val state = rememberSwipeToDismissBoxState()
             LaunchedEffect(state.currentValue) {
-                if (state.currentValue != SwipeToDismissBoxValue.Settled) { b.store.saved.remove(l); b.store.save() }
+                if (state.currentValue != SwipeToDismissBoxValue.Settled) { b.store.removeSaved(l.url) }
             }
             SwipeToDismissBox(state = state, backgroundContent = {}) {
                 // swipe removes, so TalkBack and switch access get the same as an action
                 LinkRow(
-                    l.title.ifBlank { hostOf(l.url) }, hostOf(l.url), null,
+                    l.title.ifBlank { hostOf(l.url) }, hostOf(l.url), if (b.store.offline.size(l.url) != null) "Offline" else null,
+                    trailingLabel = if (b.store.offline.size(l.url) != null) "has an offline copy" else null,
                     clickLabel = "open in new tab",
-                    actions = listOf(CustomAccessibilityAction("Remove from saved") { b.store.saved.remove(l); b.store.save(); true }),
+                    actions = listOf(CustomAccessibilityAction("Remove from saved") { b.store.removeSaved(l.url); true }),
                 ) { b.newTab(l.url, private = false); close() }
             }
         }
@@ -694,15 +704,22 @@ fun TabOptionsSheet(b: Browser, page: Int, onSelect: () -> Unit, dismiss: () -> 
     val s = b.store.settings
     val private = page == 2
     val tabs = b.tabsIn(private)
-    val host = b.active?.host.orEmpty()
+    // only a site from the tabs on this page, or the row would name a private tab's site here or behind the lock
+    val host = b.active?.takeIf { it.private == private && !(private && s.lockPrivate && !b.activity.privateUnlocked) }?.host.orEmpty()
     var tools by remember { mutableStateOf(false) }
+    var groups by remember { mutableStateOf(false) }
     if (tools) {
         TabToolsSheet(b, dismiss, private)
         return
     }
+    if (groups) {
+        GroupsSheet(b, private, dismiss)
+        return
+    }
     ModalBottomSheet(onDismissRequest = dismiss) {
-        Column(Modifier.padding(bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             SheetRow("Select tabs") { onSelect() }
+            SheetRow("Manage tab groups") { groups = true }
             SheetRow("Share, open or tidy tabs") { tools = true }
             Row(
                 Modifier.fillMaxWidth()
@@ -748,24 +765,202 @@ fun SheetRow(label: String, danger: Boolean = false, onClick: () -> Unit) {
     )
 }
 
+// ---- tab groups ---------------------------------------------------------------------
+
 private val GROUP_COLORS = listOf(0xFF1F8A5B, 0xFF2D6CDF, 0xFFB5462F, 0xFF8E44AD, 0xFFC27C0E, 0xFF0E8C8C)
 private val GROUP_COLOR_NAMES = listOf("Green", "Blue", "Red", "Purple", "Amber", "Teal")
+private val SPACES = Regex("\\s+")
+private const val NAME_TAKEN = "You already have a group with this name"
+
+private fun groupName(typed: String) = typed.trim().replace(SPACES, " ")
+
+// names that differ only in capitals look the same in the switcher. a group keeping its own name is always fine,
+// so two that already clash can still change colour
+private fun Store.groupNameTaken(name: String, current: Group? = null) =
+    name != current?.name && groups.any { it.name != current?.name && it.name.equals(name, ignoreCase = true) }
+
+/** every group, with or without tabs */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GroupsSheet(b: Browser, private: Boolean, dismiss: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val groups = b.store.groups
+    var editing by remember { mutableStateOf<Group?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.semantics { paneTitle = "Tab groups" }.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+            Text(
+                "Tab groups", Modifier.padding(start = 24.dp, end = 24.dp, bottom = 4.dp).semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                (if (groups.isEmpty()) "No groups yet. " else "") +
+                    "Each group keeps its own logins and cookies. Private tabs can join a group but never use them.",
+                Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, color = c.onSurfaceVariant,
+            )
+            groups.forEach { g ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                        .clickable(onClickLabel = "edit group", role = Role.Button) { editing = g }
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.size(16.dp).clip(CircleShape).background(Color(g.color)))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(g.name, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        // never counts private tabs, this sheet opens without unlocking them
+                        if (!private) {
+                            val n = b.tabsIn(false).count { it.group == g.name }
+                            Text(when (n) { 0 -> "No tabs"; 1 -> "1 tab"; else -> "$n tabs" }, fontSize = 13.sp, color = c.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Icon(Icons.Outlined.Edit, null, Modifier.size(20.dp), tint = c.onSurfaceVariant)
+                }
+            }
+            SheetRow("New group") { creating = true }
+        }
+    }
+    if (creating) GroupDialog(b, null, private) { creating = false }
+    editing?.let { g -> GroupDialog(b, g, private) { editing = null } }
+}
+
+/** makes a group when there's none to edit. back or cancel runs cancel, a finished change runs done */
+@Composable
+private fun GroupDialog(b: Browser, group: Group?, private: Boolean, done: (() -> Unit)? = null, cancel: () -> Unit) {
+    val finish = done ?: cancel
+    var typed by remember { mutableStateOf(group?.name.orEmpty()) }
+    var color by remember { mutableStateOf(group?.color ?: GROUP_COLORS.first()) }
+    var deleting by remember { mutableStateOf(false) }
+    if (group != null && deleting) {
+        // backing out returns to the edit, with whatever was typed still there
+        DeleteGroupDialog(group.name, { deleting = false }) { b.deleteGroup(group); finish() }
+        return
+    }
+    // the browser can still turn a name down, say when a tab is left over from a lost group called that
+    var refused by remember { mutableStateOf<String?>(null) }
+    val name = groupName(typed)
+    val problem = when {
+        b.store.groupNameTaken(name, group) -> NAME_TAKEN
+        name == refused -> "Couldn’t save this name, try another"
+        else -> null
+    }
+    val valid = name.isNotEmpty() && problem == null
+    fun save() {
+        if (!valid) return
+        if (group == null) {
+            b.store.groups += Group(name, color)
+            b.store.save()
+        } else if ((name != group.name || color != group.color) && !b.editGroup(group, name, color)) {
+            refused = name
+            return
+        }
+        finish()
+    }
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text(if (group == null) "New group" else "Edit group") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                GroupNameField(typed, { typed = it }, "Group name", problem, private, ::save)
+                GroupColors(color) { color = it }
+                if (group != null) TextButton(onClick = { deleting = true }, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Delete group", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = { TextButton(enabled = valid, onClick = ::save) { Text(if (group == null) "Create group" else "Save") } },
+        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun DeleteGroupDialog(name: String, cancel: () -> Unit, delete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = cancel,
+        title = { Text("Delete “$name”?", maxLines = 3, overflow = TextOverflow.Ellipsis) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("This deletes the group’s logins, cookies and site data, so you’ll be signed out of every site you used in it. You can’t undo this.")
+                Text("Its tabs stay open without a group. All except private tabs reload with your ordinary cookies, losing their back history and anything unsaved.")
+            }
+        },
+        confirmButton = { TextButton(onClick = delete) { Text("Delete group", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = cancel) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun GroupNameField(value: String, onChange: (String) -> Unit, label: String, problem: String?, private: Boolean, submit: () -> Unit) {
+    // a group outlives the private tabs in it, so say the name is kept
+    val note = problem ?: if (private) "Group names are saved, even from private tabs" else null
+    NoKeyboardLearning({ private }) {
+        OutlinedTextField(
+            value, onChange, Modifier.fillMaxWidth().semantics { if (problem != null) error(problem) },
+            label = { Text(label) }, singleLine = true, isError = problem != null,
+            supportingText = note?.let { { Text(it) } },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { submit() }),
+        )
+    }
+}
+
+@Composable
+private fun GroupColors(color: Long, pick: (Long) -> Unit) {
+    // 48dp targets don't fit six across a narrow dialog, so the row scrolls
+    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()).selectableGroup()) {
+        GROUP_COLORS.forEachIndexed { i, c ->
+            Box(
+                Modifier.size(48.dp).clip(CircleShape)
+                    .selectable(selected = c == color, role = Role.RadioButton) { pick(c) }
+                    .semantics { contentDescription = "${GROUP_COLOR_NAMES[i]} group colour" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                        .border(if (c == color) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun TabActionsDialog(b: Browser, t: Tab, dismiss: () -> Unit) {
     var newGroup by remember { mutableStateOf("") }
     var color by remember { mutableStateOf(GROUP_COLORS.first()) }
+    var editing by remember { mutableStateOf<Group?>(null) }
+    editing?.let { g ->
+        GroupDialog(b, g, t.private, done = dismiss) { editing = null }
+        return
+    }
+    val name = groupName(newGroup)
+    val taken = b.store.groupNameTaken(name)
+    fun create() {
+        if (name.isEmpty() || taken) return
+        b.store.groups += Group(name, color)
+        b.setGroup(t, name)
+        b.store.save()
+        dismiss()
+    }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text(t.title.ifBlank { t.host.ifBlank { "New tab" } }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 SheetRow(if (t.pinned) "Unpin" else "Pin") { t.pinned = !t.pinned; b.store.save(); dismiss() }
                 SheetRow("Move to saved") { b.moveToSaved(t); dismiss() }
-                if (t.group != null) SheetRow("Remove from group ${t.group}") { t.group = null; b.store.save(); dismiss() }
+                b.store.groups.find { it.name == t.group }?.let { g -> SheetRow("Edit group ${g.name}") { editing = g } }
+                // covers every move below, new group included. a private tab or an empty one has nothing to lose
+                if (!t.private && !t.isBlank) Text(
+                    "Moving this tab in or out of a group reloads it. You’ll lose its back history and anything unsaved on the page.",
+                    Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (t.group != null) SheetRow("Remove from group ${t.group}") { b.setGroup(t, null); dismiss() }
                 b.store.groups.forEach { g ->
                     if (g.name != t.group) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { t.group = g.name; b.store.save(); dismiss() }.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { b.setGroup(t, g.name); dismiss() }.padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(12.dp).clip(CircleShape).background(Color(g.color)))
                             Spacer(Modifier.width(10.dp))
                             Text("Add to ${g.name}")
@@ -773,34 +968,11 @@ fun TabActionsDialog(b: Browser, t: Tab, dismiss: () -> Unit) {
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(newGroup, { newGroup = it }, label = { Text("New group") }, singleLine = true)
-                // 48dp targets don't fit six across a narrow dialog, so the row scrolls
-                Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()).selectableGroup()) {
-                    GROUP_COLORS.forEachIndexed { i, c ->
-                        Box(
-                            Modifier.size(48.dp).clip(CircleShape)
-                                .selectable(selected = c == color, role = Role.RadioButton) { color = c }
-                                .semantics { contentDescription = "${GROUP_COLOR_NAMES[i]} group colour" },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier.size(28.dp).clip(CircleShape).background(Color(c))
-                                    .border(if (c == color) 3.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
-                            )
-                        }
-                    }
-                }
+                GroupNameField(newGroup, { newGroup = it }, "New group", if (taken) NAME_TAKEN else null, t.private, ::create)
+                GroupColors(color) { color = it }
             }
         },
-        confirmButton = {
-            TextButton(enabled = newGroup.isNotBlank(), onClick = {
-                val name = newGroup.trim()
-                if (b.store.groups.none { it.name == name }) b.store.groups += Group(name, color)
-                t.group = name
-                b.store.save()
-                dismiss()
-            }) { Text("Create group") }
-        },
+        confirmButton = { TextButton(enabled = name.isNotEmpty() && !taken, onClick = ::create) { Text("Create group") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
     )
 }

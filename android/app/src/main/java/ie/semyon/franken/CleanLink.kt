@@ -38,7 +38,7 @@ fun isTrackingParam(name: String, host: String): Boolean {
     return n.startsWith("utm_") || n in TRACKERS || (n == "si" && SI_HOSTS.any { host.under(it) })
 }
 
-private fun isHttp(s: String) = s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)
+fun isHttp(s: String) = s.startsWith("http://", ignoreCase = true) || s.startsWith("https://", ignoreCase = true)
 
 private fun String.under(domain: String) = this == domain || endsWith(".$domain")
 

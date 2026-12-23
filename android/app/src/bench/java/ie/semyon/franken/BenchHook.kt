@@ -64,6 +64,15 @@ class BenchHook : ContentProvider() {
         return when (cmd) {
             "open" -> b.newTab(arg, private = false).id.toString()
             "open_private" -> b.newTab(arg, private = true).id.toString()
+            // "group|url", a new tab in that group's container
+            "open_in" -> {
+                val (g, url) = arg.split("|", limit = 2)
+                if (store.groups.none { it.name == g }) store.groups += Group(g, 0xFF2D6CDF)
+                val t = b.newTab(private = false)
+                b.setGroup(t, g)
+                b.load(t, url)
+                t.id.toString()
+            }
             "load" -> { b.active?.let { b.load(it, arg) }; "ok" }
             "select" -> { val list = b.tabsIn(false); b.select(list[arg.toInt().mod(list.size)]); "ok" }
             "close_active" -> { b.active?.let { b.close(it) }; b.undo = null; "ok" }
@@ -72,8 +81,9 @@ class BenchHook : ContentProvider() {
             "overlay" -> { b.ui.overlay = Overlay.valueOf(arg); "ok" }
             "settings" -> { b.ui.overlay = Overlay.SETTINGS; b.ui.settingsPage = arg.ifBlank { null }; "ok" }
             "edit" -> { b.ui.editing = arg == "1"; "ok" }
-            "back" -> { b.active?.session?.goBack(); "ok" }
+            "back" -> { b.active?.let { b.goBack(it) }; "ok" }
             "reload" -> { b.active?.let { b.reload(it) }; "ok" }
+            "offline" -> { b.active?.let { b.saveOffline(it) }; "ok" }
             "trim" -> { b.trimSessions(arg.toIntOrNull() ?: 0); "ok" }
             "age" -> {
                 val back = (arg.toLongOrNull() ?: 15) * 86_400_000L

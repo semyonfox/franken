@@ -268,6 +268,7 @@ var i=0;var t=setInterval(function(){{i++;history.pushState({{i:i}},'','#r'+i);d
 
 
 BAIT_HITS = []
+RUN_HITS = []
 LAST = {}
 
 
@@ -283,6 +284,10 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"//")
             return
+        if "ttfb=" in self.path:  # stands in for a real network's wait before the page arrives
+            time.sleep(int(self.path.split("ttfb=")[1].split("&")[0]) / 1000)
+        if "run=" in self.path:  # only first_filter's urls carry one
+            RUN_HITS.append(self.path)
         super().do_GET()
 
 
@@ -291,7 +296,9 @@ def serve(d):
     socketserver.ThreadingTCPServer.allow_reuse_address = True
     srv = socketserver.ThreadingTCPServer(("127.0.0.1", PORT), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    adb("reverse", f"tcp:{PORT}", f"tcp:{PORT}")
+    r = subprocess.run(ADB + ["reverse", f"tcp:{PORT}", f"tcp:{PORT}"], capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        raise RuntimeError(f"adb reverse failed, the device can't reach the bench pages: {r.stderr.strip()}")
     return srv
 
 
@@ -332,10 +339,11 @@ def wait_load(pred, timeout=60, after=0):
     return tid, t0, fcp, ts
 
 
-def load_and_wait(url, timeout=60, private=False):
+def load_and_wait(url, timeout=60, private=False, group=None):
     """opens url in a new tab, returns (fcp_ms, stop_ms) from page start"""
     clear_log()
-    sh(f"am broadcast -a {PKG}.BENCH --es cmd {'open_private' if private else 'open'} --es arg '{url}' >/dev/null")
+    c, arg = ("open_in", f"{group}|{url}") if group else ("open_private" if private else "open", url)
+    sh(f"am broadcast -a {PKG}.BENCH --es cmd {c} --es arg '{arg}' >/dev/null")
     _, t0, fcp, ts = wait_load(lambda d: url in d, timeout)
     LAST["cmd_to_fcp"] = None
     for e, t, d in marks():
@@ -345,12 +353,16 @@ def load_and_wait(url, timeout=60, private=False):
     return (fcp - t0 if fcp else None), ts - t0
 
 
-def fresh_install(apk):
+def reinstall(apk):
     stop_app()
     adb("uninstall", PKG)
     out = adb("install", "-r", apk, timeout=600)
     if "Success" not in out:
         raise RuntimeError(out)
+
+
+def fresh_install(apk):
+    reinstall(apk)
     first_launch()
 
 
@@ -507,6 +519,43 @@ def sc_cold_url(n, R, raw):
     reset_tabs()
 
 
+def sc_first_filter(n, R, raw, apk, pages):
+    """the very first page after an install, opened from another app: is it filtered? every other scenario warms
+    the profile first, so they can't see an ad that only gets through while ublock is setting itself up"""
+    ad = "pagead/1p-user-list/0.png"  # easylist blocks this path on any host
+    os.makedirs(os.path.dirname(f"{pages}/{ad}"), exist_ok=True)
+    open(f"{pages}/{ad}", "wb").write(png(320, 200, 0))
+    rows = raw["first_filter"] = []
+    for i in range(n):
+        reinstall(apk)
+        if sh(f"ls -A /data/data/{PKG}/files 2>/dev/null").strip():
+            raise RuntimeError("data from an earlier install is still there")
+        if PREFS:
+            push_prefs()
+        run = f"run={time.time_ns()}"  # new urls every time, so nothing can come from a cache
+        page, control, check = f"/first_filter.html?{run}", f"/img/0.png?control&{run}", f"/{ad}?check&{run}"
+        # the ad comes first, so by the time the control arrives the ad has had its turn
+        open(f"{pages}/first_filter.html", "w").write(
+            f"{HEAD}<title>First filter</title>" + "".join(f"<img src='{u.replace('&', '&amp;')}'>" for u in (check, control)))
+        RUN_HITS.clear()
+        start_app(BASE + page)
+        # welcome covers the page on a new install, but it loads behind it. ublock may hold it while it gets ready
+        tid, t0, _, _ = wait_load(lambda d: run in d, 180)
+        ts, stop = wait_mark("page_stop", lambda d: d.split(" ")[0] == tid, after=t0 + 1)
+        if stop != f"{tid} true":
+            raise RuntimeError(f"install {i + 1}: the page failed to load, so this says nothing about filtering. "
+                               f"the server saw {RUN_HITS}")
+        time.sleep(3)  # catch a late request
+        if page not in RUN_HITS or control not in RUN_HITS:
+            raise RuntimeError(f"install {i + 1}: the page or its control image never reached the server, so this says "
+                               f"nothing about filtering. it saw {RUN_HITS}")
+        p0 = next((t for e, t, _ in marks() if e == "process_start"), None)
+        rows.append({"filtered": check not in RUN_HITS, "to_load_ms": ts - p0 if p0 else None})
+        log("first_filter", rows[-1])
+    leaked = sum(1 for r in rows if not r["filtered"])
+    R["first_filter"] = {"first_page_filtered": "no" if leaked else "yes", "installs": n, "installs_leaked": leaked}
+
+
 def sc_cold_online(n, R, raw):
     """a link to a real https site with franken closed: dns, tcp and tls are part of the wait, unlike localhost"""
     rows = []
@@ -646,6 +695,26 @@ def sc_memory(R, raw):
     log("memory", R["memory"])
 
 
+def sc_containers(R, raw):
+    """the memory scenario's ten heavy tabs, spread over three groups, each its own container"""
+    reset_tabs()
+    cmd("gc")
+    time.sleep(8)
+    idle, _ = pss_kb()
+    loads = []
+    for i in range(10):
+        loads.append(load_and_wait(f"{BASE}/heavy.html?t={i}&r={time.time()}", group=f"g{i % 3}")[1])
+    time.sleep(5)
+    ten, n = pss_kb()
+    reset_tabs()
+    cmd("gc")
+    time.sleep(10)
+    after, _ = pss_kb()
+    R["containers"] = {"idle_pss_kb": idle, "ten_tabs_pss_kb": ten, "ten_tabs_processes": n, "after_close_pss_kb": after,
+                       "leak_after_close_kb": after - idle, "load_ms": stats(loads)}
+    log("containers", R["containers"])
+
+
 def sc_cpu(R, raw):
     """cpu and wakeups: idle on a static page, a busy page in a background tab, and the whole app in the background"""
     reset_tabs()
@@ -748,7 +817,7 @@ def sc_storage(R, raw):
                     "data_dir_kb": sizes[0] if sizes else None, "cache_kb": sizes[2] if len(sizes) > 2 else None}
 
 
-SCENARIOS = ["apk", "cold_start", "compiled", "warm_start", "cold_url", "cold_online", "page_load", "tabs", "memory", "cpu", "scroll", "ui", "storage", "online"]
+SCENARIOS = ["apk", "cold_start", "compiled", "warm_start", "cold_url", "cold_online", "page_load", "tabs", "memory", "containers", "cpu", "scroll", "ui", "storage", "online", "first_filter"]
 
 
 def main():
@@ -756,16 +825,25 @@ def main():
     ap.add_argument("--apk", required=True)
     ap.add_argument("--tag", default="")
     ap.add_argument("--n", type=int, default=6)
-    ap.add_argument("--only", default=",".join(s for s in SCENARIOS if s not in ("online", "cold_online")))
+    ap.add_argument("--only", default=",".join(s for s in SCENARIOS if s not in ("online", "cold_online", "first_filter")),
+                    help="comma separated scenarios. first_filter reinstalls franken --n times, so it runs on its own")
     ap.add_argument("--no-install", action="store_true")
     ap.add_argument("--prefs", default="", help="extra gecko prefs for bench builds, a.b=1,c.d=false")
     a = ap.parse_args()
     only = a.only.split(",")
+    first_filter = "first_filter" in only
+    if first_filter and only != ["first_filter"]:
+        ap.error("first_filter wipes franken before each page, so it can't share a run: --only first_filter")
+    if first_filter and a.no_install:
+        ap.error("first_filter needs a new install each time and would delete the data --no-install keeps")
+    if first_filter and a.n < 1:
+        ap.error("first_filter needs --n 1 or more")
     pages = os.path.join(os.environ.get("BENCH_PAGES", "/tmp/franken-bench-pages"))
     build_pages(pages)
-    serve(pages)
+    # adb root restarts adbd, which drops any reverse, so the pages are served after it
     adb("root")
-    time.sleep(2)
+    adb("wait-for-device")
+    serve(pages)
     host = {"cores": os.cpu_count(), "load1_start": os.getloadavg()[0], "kernel": platform.release(),
             "device": sh("getprop ro.product.model").strip(), "android": sh("getprop ro.build.version.release").strip()}
     steal0 = steal()
@@ -774,11 +852,12 @@ def main():
         sc_apk(a.apk, R)
     PREFS[:] = [p.strip().replace("=", ": ", 1) for p in a.prefs.split(",") if p.strip()]
     host["prefs"] = PREFS
-    if not a.no_install:
-        fresh_install(a.apk)
-    stop_app()
-    start_app()
-    wait_ready(120)
+    if not first_filter:
+        if not a.no_install:
+            fresh_install(a.apk)
+        stop_app()
+        start_app()
+        wait_ready(120)
     t_start = time.time()
     for name in only:
         if name == "apk":
@@ -786,10 +865,10 @@ def main():
         try:
             fn = {"cold_start": lambda: sc_cold_start(a.n, R, raw), "compiled": lambda: sc_compiled(a.n, R, raw), "warm_start": lambda: sc_warm_start(a.n, R, raw),
                   "cold_url": lambda: sc_cold_url(max(3, a.n // 2), R, raw), "cold_online": lambda: sc_cold_online(a.n, R, raw), "page_load": lambda: sc_page_load(a.n, R, raw),
-                  "tabs": lambda: sc_tabs(a.n, R, raw), "memory": lambda: sc_memory(R, raw), "cpu": lambda: sc_cpu(R, raw),
+                  "tabs": lambda: sc_tabs(a.n, R, raw), "memory": lambda: sc_memory(R, raw), "containers": lambda: sc_containers(R, raw), "cpu": lambda: sc_cpu(R, raw),
                   "scroll": lambda: sc_scroll(R, raw), "ui": lambda: sc_ui(R, raw), "storage": lambda: sc_storage(R, raw),
-                  "online": lambda: sc_online(3, R, raw)}[name]
-            if name not in ("cold_start", "cold_url", "cold_online", "compiled"):
+                  "online": lambda: sc_online(3, R, raw), "first_filter": lambda: sc_first_filter(a.n, R, raw, a.apk, pages)}[name]
+            if name not in ("cold_start", "cold_url", "cold_online", "compiled", "first_filter"):
                 if not main_pid():
                     start_app()
                     wait_ready(120)
@@ -802,6 +881,8 @@ def main():
     host["runtime_s"] = round(time.time() - t_start)
     print(json.dumps({"tag": a.tag, "apk": os.path.basename(a.apk), "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
                       "host": host, "scenarios": R, "raw": raw}, indent=1))
+    if first_filter and R["first_filter"].get("first_page_filtered") != "yes":
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
