@@ -1,4 +1,6 @@
-# Open work
+# Releases and open work
+
+The newest release comes first, then the older ones, requests, and what is parked. Version numbers and hashes refer to the ARM64 APK.
 
 ## Current release, 0.2.18
 
@@ -167,9 +169,10 @@ Memory is PSS. The link test used an existing profile, so it doesn't include uBl
 
 ### Still to check on a phone
 
-The emulator results above don't cover these.
+None of this has been done as of 0.2.18, and the emulator results don't cover it.
 
-- Install 0.2.17 over 0.2.16 with real groups and logins, then look through tabs, history and bookmarks.
+- Install 0.2.18 over the version already on the phone, with real groups and logins, then look through tabs, history and bookmarks.
+- Save a page with an offline copy, turn on aeroplane mode and open it from Saved.
 - Pin an installed site, a shortcut and the search widget on the Xiaomi, since HyperOS handles pinning its own way.
 - Fill a login and use a passkey with Bitwarden, which decides for itself whether to trust Franken.
 - Play signed-in video, and try YouTube, Twitch and Reddit, which show boat IPs a captcha.
@@ -249,5 +252,5 @@ Dropped: full-page screenshots. The user uses print and the phone's own screensh
 
 ## Parked
 
-- **Signing key.** Releases are signed with the server's debug keystore so updates install. A proper release key, and where to keep it, was put off for later. Switching keys means every installed copy has to be uninstalled once.
+- **Signing key.** Releases are signed with the server's debug keystore so updates install. A proper release key, and where to keep it, was put off for later. A clean switch means every installed copy has to be uninstalled once. `apksigner rotate` can avoid that on Android 9 and newer, but Android 8 would still rely on the old key, and it hasn't been tried here.
 - YouTube, Twitch and Reddit, Bitwarden on a real phone, and cold start on a phone are in the phone checks for 0.2.16 above. Cold start has only been measured on an emulator since the zygote change.

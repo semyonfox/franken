@@ -2,7 +2,7 @@ attribution: on
 
 # Franken
 
-An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origin built in. Package `ie.semyon.franken`. Based on the "Frankenbrowser" concept at the end of Juxtopposed's video "I Tested Every Mobile Browser to Find the BEST UI" (https://www.youtube.com/watch?v=FRqL5bRGd8o). The planned feature list is in `docs/FEATURES.md`.
+An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origin built in. Package `ie.semyon.franken`. Based on the "Frankenbrowser" concept at the end of Juxtopposed's video "I Tested Every Mobile Browser to Find the BEST UI" (https://www.youtube.com/watch?v=FRqL5bRGd8o). What it does is listed in `docs/FEATURES.md`.
 
 Only Claude models work on this project. No GPT Sol delegates.
 
@@ -12,7 +12,9 @@ Only Claude models work on this project. No GPT Sol delegates.
 - `android/tools/prepare-ublock.sh` downloads uBlock and Readability into `app/src/main/assets/ublock/`. That folder is gitignored, so run it once before the first build.
 - `android/tools/bench/` holds the startup and memory benchmarks. They run against the `bench` build type.
 - `scripts/boat/` builds and tests on boat.dev sandboxes.
-- `docs/HANDOFF.md` lists open work.
+- `docs/FEATURES.md` lists what has shipped. Update it when a feature is added or dropped.
+- `docs/HANDOFF.md` has the release notes, test results and open work.
+- The repo is public. Keep hostnames, private addresses and personal details out of it, and push only `main`, never `--all` or `--mirror`.
 
 ## Building
 
