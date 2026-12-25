@@ -35,7 +35,7 @@ const works = {
     '/nested': main(`<div><p>Today</p>${both}</div>`),
     '/important': main(both, 'main > section { order: 0 !important }'),
 };
-const journey = main(`${news}<section id="timetable"><button onclick="window.clicks = (window.clicks ?? 0) + 1">Room</button></section><a href="#end">End</a>`);
+const journey = main(`${news}<section id="timetable"><button onclick="window.clicks = (window.clicks ?? 0) + 1">Room</button></section><p><a href="#end">End</a></p>`);
 // and pages it has to leave alone, by the reason given
 const refuses = {
     '/missing': ['missing', main(news)],

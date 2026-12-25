@@ -9,7 +9,9 @@ The newest release comes first, then the older ones, requests, and what is parke
 - `blocker/franken-layout.js` does it with a user stylesheet and never moves the page's own nodes. Moving nodes lost the change whenever React redrew the panels, and made React throw away a server-rendered page that hadn't finished loading.
 - Both sections need an `id` and the same parent, on an https page. Tab order and screen readers keep the site's own order.
 - Run `prepare-ublock.sh` before building, it copies the two new scripts into the extension.
-- The Kotlin hasn't been compiled, and the page tests haven't run yet: `FIREFOX=/path/to/firefox node --test android/tools/layout.test.mjs`. Run them, then check it on an emulator in light, dark and dark pages before a release.
+- It compiles, and all six page tests pass in desktop Firefox 162: `FIREFOX=/path/to/firefox node --test android/tools/layout.test.mjs`. On an emulator it moved a section on a W3C page and Undo ran, in dark only.
+- Once something has moved, the bar wraps on a phone screen and "Done" is half cut off at the bottom.
+- An inline element, like a bare link, next to the sections makes it refuse with "That part can't be moved".
 
 ## Current release, 0.2.18
 
