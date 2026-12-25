@@ -191,6 +191,8 @@ fun SiteSheet(b: Browser, ui: Ui) {
                     }
                 }
                 SheetRow("Show hidden items again") {
+                    // the message shows behind the sheet
+                    ui.overlay = Overlay.NONE
                     b.blocker.resetHidden(host) { n ->
                         b.message = if (n > 0) "Restored $n hidden items" else "Nothing was hidden on $host"
                         b.reload(tab)
