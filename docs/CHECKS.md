@@ -8,7 +8,7 @@ Run these before a release. Do the whole list on the released version first, the
 2. If the released version was only published for ARM64, rebuild it from its own commit and say so in the results.
 3. Use an emulator that nothing else is using, with an empty data partition.
 4. Serve the test page: `cd android/tools/checks && python3 -m http.server 8000`.
-5. The page has these addresses. Franken warns that they have no secure version. Choose to carry on.
+5. The page has these addresses. Franken warns that they have no secure version. Tap "Continue to HTTP site", also after each restart.
    - A: `http://www.a.10-0-2-2.nip.io:8000/`
    - B: `http://b.10-0-2-2.nip.io:8000/`
 
@@ -20,9 +20,9 @@ Run these before a release. Do the whole list on the released version first, the
 | S2 | Open A, B and example.com in three tabs, put two in a group and pin one | Three tabs, one group, one pin |
 | S3 | On A, tap Sign in | A says "Signed in" |
 | S4 | Save A | A is in Saved |
-| S5 | On A, menu, Hide items, pick "Second section", create | The section is gone after a reload |
+| S5 | On A, menu, Hide items, tap "Second section", then Create | The section is gone after a reload |
 | S6 | On A, hide the blue picture the same way | The picture is gone after a reload |
-| S7 | Install A to the home screen from the share sheet | An icon that opens A in its own window |
+| S7 | Open a site that has a web app manifest, menu, Add page to, Install. The test page has none | An icon that opens the site in its own window |
 | S8 | Download the picture | It's in Downloads and opens |
 | S9 | Change the theme and the bar position | Both changes show |
 
@@ -34,9 +34,9 @@ Run these before a release. Do the whole list on the released version first, the
 | U2 | Look at tabs, group, pin, history and Saved | Same as before the update |
 | U3 | Open A | Still "Signed in" |
 | U4 | Look at Settings | Theme and bar position unchanged |
-| U5 | Open the installed icon | A opens in its own window, still signed in |
+| U5 | Open the installed icon | The site opens in its own window |
 | U6 | Look at Downloads | The picture is there and opens |
-| U7 | On A, site settings, "Show hidden items again" | "Restored 2 hidden items", both are back |
+| U7 | On A, menu, Website settings, scroll to the end, "Show hidden items again" | "Restored 2 hidden items", both are back |
 
 U7 also shows that Gecko loaded the new add-on scripts and not a cached copy. Versions up to 0.2.18 say "Nothing was hidden" on a `www.` site.
 
@@ -54,6 +54,7 @@ Known results for 0.2.18 are in brackets.
 | H6 | Undo on a site with nothing hidden | "Nothing was hidden on" and the site |
 | H7 | Hide something, close Franken fully, open it again | Still hidden |
 | H8 | Start Hide items, then cancel | Nothing changes |
+| H9 | Restart Franken, open A from its pinned tab, Hide items, tap "Second section" | The panel opens on the first tap (0.2.18: the tap is often ignored) |
 
 ## Everything else
 
