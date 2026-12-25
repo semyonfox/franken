@@ -11,6 +11,7 @@ import './messaging.js';
 import './storage.js';
 import µb from './background.js';
 import { onMoveMessage, startMove } from './franken-layout.js';
+import { onlyOn, withoutHidden } from './franken-hidden.js';
 
 const DEFAULT_LISTS = [
     'user-filters',
@@ -95,6 +96,12 @@ const TEXT_JS = `(() => {
 
 // ublock answers every runtime message itself, so this has to be one of its channels
 vAPI.messaging.listen({ name: 'franken-move', listener: onMoveMessage });
+// the picker's save, the only thing that calls this with a page
+const { createUserFilters } = µb;
+µb.createUserFilters = function(details) {
+    const { filters, docURL } = details;
+    return createUserFilters.call(this, docURL ? { ...details, filters: onlyOn(filters, docURL) } : details);
+};
 
 const activeTab = async () => (await browser.tabs.query({ active: true }))[0];
 
@@ -126,13 +133,10 @@ const handle = async msg => {
         return { ok: true };
     }
     case 'resetHidden': {
-        // drops the cosmetic filters the picker saved for this hostname
-        const { content } = await µb.loadUserFilters();
-        const prefix = `${msg.hostname}##`;
-        const kept = content.split('\n').filter(l => !l.startsWith(prefix));
-        const removed = content.split('\n').length - kept.length;
+        const saved = await µb.loadUserFilters();
+        const { content, removed } = withoutHidden(saved.content, msg.hostname);
         if (removed > 0) {
-            await µb.saveUserFilters(kept.join('\n'));
+            await µb.saveUserFilters(content);
             await µb.loadFilterLists();
         }
         return { removed };
