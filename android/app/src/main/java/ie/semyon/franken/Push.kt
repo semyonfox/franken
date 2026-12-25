@@ -54,12 +54,16 @@ class WebPush(private val app: FrankenApp) : WebPushDelegate {
                 r.completeExceptionally(IllegalStateException("no unifiedpush distributor chosen"))
                 return@tryUseCurrentOrDefaultDistributor
             }
-            pending[instance] = Pending(scope, appServerKey, r)
+            val ask = Pending(scope, appServerKey, r)
+            // the distributor only answers once per instance, so an earlier ask for the same site is over
+            pending.put(instance, ask)?.result?.completeExceptionally(IllegalStateException("replaced by a newer subscription"))
             val vapid = appServerKey?.let(::b64)
             runCatching { UnifiedPush.register(app, instance, "Franken: ${hostOf(scope)}", vapid) }
-                .onFailure { e -> pending.remove(instance); r.completeExceptionally(e) }
+                .onFailure { e -> if (pending.remove(instance, ask)) r.completeExceptionally(e) }
             // a distributor that never answers would leave the page waiting forever
-            main.postDelayed({ pending.remove(instance)?.result?.completeExceptionally(IllegalStateException("push distributor didn't answer")) }, 30_000)
+            main.postDelayed({
+                if (pending.remove(instance, ask)) r.completeExceptionally(IllegalStateException("push distributor didn't answer"))
+            }, 30_000)
         }
         return r
     }

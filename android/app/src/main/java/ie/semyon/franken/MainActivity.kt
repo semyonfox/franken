@@ -3,6 +3,7 @@ package ie.semyon.franken
 import android.app.KeyguardManager
 import android.app.PictureInPictureParams
 import android.app.role.RoleManager
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -17,13 +18,14 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Rational
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
-import androidx.browser.customtabs.CustomTabsIntent
 import androidx.biometric.BiometricPrompt
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +39,9 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import java.io.ByteArrayOutputStream
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -44,9 +49,6 @@ import kotlinx.coroutines.withContext
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.StorageController
-import java.io.ByteArrayOutputStream
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 private const val MAX_BACKUP_BYTES = 16L * 1024 * 1024
 
@@ -240,7 +242,7 @@ class MainActivity : FragmentActivity() {
         Perf.mark("store_loaded", store.tabs.size)
         val runtime = app.ensureRuntime()
         Perf.mark("runtime_created")
-        val blocker = app.blocker!!
+        val blocker = app.blocker
         browser = Browser(this, runtime, store, blocker)
         // android keeps the last activity's picture in picture parameters when it recreates one, and the sideways turn
         // a landscape video asked for. nothing is fullscreen yet in the new one
@@ -248,10 +250,8 @@ class MainActivity : FragmentActivity() {
         if (savedInstanceState != null) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         browser.rewire()
         app.toast = { browser.message = it }
-        runtime.webExtensionController.promptDelegate = browser.extensionPrompt
-        runtime.webExtensionController.setAddonManagerDelegate(browser.addonEvents)
         browser.applyRuntimeSettings()
-        browser.refreshExtensions()
+        browser.extensions.attach()
 
         // the intent goes first so a link opened from another app doesn't also wake the last tab, which would load a
         // second page in its own content process and compete with the one the user asked for.
@@ -286,7 +286,7 @@ class MainActivity : FragmentActivity() {
         Perf.mark("activity_created")
         if (BuildConfig.BENCH) {
             val v = window.decorView
-            v.viewTreeObserver.addOnDrawListener(object : android.view.ViewTreeObserver.OnDrawListener {
+            v.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
                 var done = false
                 override fun onDraw() {
                     if (done) return
@@ -527,8 +527,8 @@ class MainActivity : FragmentActivity() {
         val ui = b.ui
         return b.fullscreen && b.active?.private == false &&
             ui.overlay == Overlay.NONE && !ui.editing && !ui.translatePicker && !ui.addShortcut &&
-            b.prompt == null && b.permissionAsk == null && b.contextAsk == null &&
-            b.installAsk == null && b.popupSession == null &&
+            b.prompts.open == null && b.permissionAsk == null && b.contextAsk == null &&
+            b.extensions.ask == null && b.extensions.popup == null &&
             // a private file stays hidden behind a normal tab, and so does another tab's upload
             b.fileSession?.private != false && b.uploads.offer?.tab !== b.active &&
             pendingBackup == null && b.store.notice == null && b.transfers.prompts.none { !it.item.private }
@@ -635,7 +635,7 @@ class MainActivity : FragmentActivity() {
         super.onTrimMemory(level)
         // android sends this every time the app is cached, not only when memory is short. closing every background tab
         // here made them all reload after a glance at another app, so keep the usual few
-        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::browser.isInitialized) browser.trimSessions(KEEP_SESSIONS)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND && ::browser.isInitialized) browser.trimSessions(KEEP_SESSIONS)
     }
 
     override fun onStop() {

@@ -37,6 +37,9 @@ data class DownloadPrompt(val item: Transfer, val duplicate: Download?, val coll
 private const val JOB_ID = 8703
 private const val MAX_RUNNING = 2
 
+private val WAITING_TO_RUN = setOf(TransferState.QUEUED, TransferState.WAITING, TransferState.RETRY)
+private val UNFINISHED = WAITING_TO_RUN + TransferState.ACTIVE
+
 class Transfers(private val app: FrankenApp) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val prefs = app.getSharedPreferences("transfers", Context.MODE_PRIVATE)
@@ -59,7 +62,7 @@ class Transfers(private val app: FrankenApp) {
     var ask by mutableStateOf(prefs.getBoolean("ask", false))
         private set
     val needsFolder get() = Build.VERSION.SDK_INT < 29 && folder.isEmpty()
-    val hasWork get() = running.isNotEmpty() || items.any { it.state in listOf(TransferState.QUEUED, TransferState.WAITING, TransferState.RETRY) }
+    val hasWork get() = running.isNotEmpty() || items.any { it.state in WAITING_TO_RUN }
 
     private val callback = object : ConnectivityManager.NetworkCallback() {
         override fun onLost(network: Network) = reconcile()
@@ -193,7 +196,7 @@ class Transfers(private val app: FrankenApp) {
     }
 
     fun pauseAll(visible: List<Transfer> = items, force: Boolean = false) {
-        val candidates = visible.filter { it.state in listOf(TransferState.QUEUED, TransferState.ACTIVE, TransferState.WAITING, TransferState.RETRY) }
+        val candidates = visible.filter { it.state in UNFINISHED }
         val pausable = candidates.filter { force || it.state != TransferState.ACTIVE || it.canResume }
         pausable.forEach { pause(it) }
         if (pausable.size != candidates.size) app.pushMessage("One-time downloads need to finish without pausing")
@@ -378,7 +381,7 @@ class Transfers(private val app: FrankenApp) {
         checkpoint()
         val durable = items.any {
             !it.private && (it.canResume || it.complete || it.restarting) &&
-                it.state in listOf(TransferState.QUEUED, TransferState.ACTIVE, TransferState.WAITING, TransferState.RETRY, TransferState.SAVING)
+                (it.state in UNFINISHED || it.state == TransferState.SAVING)
         }
         if (!durable) {
             job?.finish()

@@ -1,8 +1,13 @@
 package ie.semyon.franken
 
+import android.app.DatePickerDialog
+import android.app.Dialog
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.net.Uri
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,7 +30,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -80,7 +85,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import java.net.IDN
 import java.net.URI
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
 import org.mozilla.geckoview.GeckoView
 
@@ -162,7 +171,7 @@ fun SiteSheet(b: Browser, ui: Ui) {
                         listOf(ASK to "Ask", ALLOW to "Allow", BLOCK to "Block").forEachIndexed { i, (value, name) ->
                             SegmentedButton(
                                 selected = v == value,
-                                onClick = { b.setSitePerm(host, key, value) },
+                                onClick = { b.store.setSitePerm(host, key, value) },
                                 // "ask" on its own doesn't say which permission it's for
                                 modifier = Modifier.semantics { contentDescription = "$label, $name" },
                                 enabled = !tab.private,
@@ -175,6 +184,12 @@ fun SiteSheet(b: Browser, ui: Ui) {
             }
             HorizontalDivider(Modifier.padding(top = 10.dp))
             if (b.blocker.ready) {
+                if (tab.url.startsWith("https://")) {
+                    SheetRow("Move a section up") {
+                        ui.overlay = Overlay.NONE
+                        b.blocker.moveSection { ok -> if (!ok) b.message = "Can’t move sections on this page" }
+                    }
+                }
                 SheetRow("Show hidden items again") {
                     b.blocker.resetHidden(host) { n ->
                         b.message = if (n > 0) "Restored $n hidden items" else "Nothing was hidden on $host"
@@ -301,13 +316,16 @@ fun HistorySheet(b: Browser, ui: Ui) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExtensionPopup(b: Browser) {
-    val session = b.popupSession ?: return
-    ModalBottomSheet(onDismissRequest = { session.close(); b.popupSession = null }) {
-        AndroidView(
-            factory = { GeckoView(it).apply { setSession(session) } },
-            modifier = Modifier.pane("Extension").fillMaxWidth().height(460.dp),
-            onRelease = { it.releaseSession() },
-        )
+    val session = b.extensions.popup ?: return
+    ModalBottomSheet(onDismissRequest = b.extensions::closePopup) {
+        // another extension's popup can take this one's place, and a view keeps the session it was made with
+        key(session) {
+            AndroidView(
+                factory = { GeckoView(it).apply { setSession(session) } },
+                modifier = Modifier.pane("Extension").fillMaxWidth().height(460.dp),
+                onRelease = { it.releaseSession() },
+            )
+        }
     }
 }
 
@@ -346,7 +364,7 @@ private fun shortcutProblem(url: String?, others: List<Link>): String? {
 // "Bbc" for bbc.co.uk. the whole host where the first part says little, like en.wikipedia.org, an ip or one of several ports
 private fun shortcutName(url: String): String {
     val host = hostOf(url).ifEmpty { return url.take(40) }
-    val port = android.net.Uri.parse(url).port
+    val port = Uri.parse(url).port
     if (port != -1) return "$host:$port"
     val first = host.substringBefore('.')
     return if (first.length > 2 && !first.all(Char::isDigit)) first.replaceFirstChar { it.uppercase() } else host
@@ -510,9 +528,9 @@ fun Dialogs(b: Browser) {
         )
     }
     // keyed, so a question that replaces another gets its own window and fields and never inherits a half typed answer
-    b.prompt?.let { key(it) { PromptDialog(b, it) } }
+    b.prompts.open?.let { key(it) { PromptDialog(b, it) } }
     b.permissionAsk?.let { key(it) { PermissionDialog(it) } }
-    b.installAsk?.let { key(it) { InstallDialog(it) } }
+    b.extensions.ask?.let { key(it) { InstallDialog(it) } }
     b.contextAsk?.let { key(it) { ContextMenuSheet(b, it) } }
 }
 
@@ -658,9 +676,9 @@ fun PromptDialog(b: Browser, pp: PendingPrompt) {
     // already be showing
     fun finish(answer: () -> PromptDelegate.PromptResponse) {
         if (!pp.prompt.isComplete) pp.done(answer())
-        if (b.prompt === pp) b.prompt = null
+        b.prompts.close(pp)
     }
-    fun cancel() { if (b.prompt === pp) b.prompt = null; pp.dismiss() }
+    fun cancel() { b.prompts.dismiss(pp) }
     // tab.url already has a typed address while the old page is still up, so the site is only named once the tab's
     // history agrees with it. a frame inside the page can ask too, so this says where, not who
     val site = b.active?.takeIf { it.session === pp.session }?.let { t ->
@@ -854,42 +872,42 @@ private fun ChoiceDialog(p: PromptDelegate.ChoicePrompt, finish: (() -> PromptDe
 @Composable
 private fun DateTimePicker(b: Browser, p: PromptDelegate.DateTimePrompt, finish: (() -> PromptDelegate.PromptResponse) -> Unit, cancel: () -> Unit) {
     // the platform pickers are fine here, and they handle locales properly. they're closed when the prompt goes
-    androidx.compose.runtime.DisposableEffect(p) {
+    DisposableEffect(p) {
         val ctx = b.activity
-        val cal = java.util.Calendar.getInstance()
-        var open: android.app.Dialog? = null
-        val is24 = android.text.format.DateFormat.is24HourFormat(ctx)
+        val cal = Calendar.getInstance()
+        var open: Dialog? = null
+        val is24 = DateFormat.is24HourFormat(ctx)
         fun time(h: Int, m: Int, done: (String) -> Unit) {
-            open = android.app.TimePickerDialog(ctx, { _, hh, mm -> done("%02d:%02d".format(hh, mm)) }, h, m, is24).apply {
+            open = TimePickerDialog(ctx, { _, hh, mm -> done("%02d:%02d".format(hh, mm)) }, h, m, is24).apply {
                 setOnCancelListener { cancel() }
                 show()
             }
         }
         val t = p.defaultValue?.substringAfter('T', p.defaultValue.orEmpty())?.split(":")?.mapNotNull { it.toIntOrNull() }
-        val h = t?.getOrNull(0) ?: cal.get(java.util.Calendar.HOUR_OF_DAY)
-        val m = t?.getOrNull(1) ?: cal.get(java.util.Calendar.MINUTE)
+        val h = t?.getOrNull(0) ?: cal.get(Calendar.HOUR_OF_DAY)
+        val m = t?.getOrNull(1) ?: cal.get(Calendar.MINUTE)
         when (p.type) {
             PromptDelegate.DateTimePrompt.Type.TIME -> time(h, m) { finish { p.confirm(it) } }
             else -> {
                 val d = p.defaultValue?.take(10)?.split("-")?.mapNotNull { it.toIntOrNull() }
-                val y = d?.getOrNull(0) ?: cal.get(java.util.Calendar.YEAR)
-                val mo = (d?.getOrNull(1) ?: (cal.get(java.util.Calendar.MONTH) + 1)) - 1
-                val day = d?.getOrNull(2) ?: cal.get(java.util.Calendar.DAY_OF_MONTH)
-                open = android.app.DatePickerDialog(ctx, { _, yy, mm, dd ->
+                val y = d?.getOrNull(0) ?: cal.get(Calendar.YEAR)
+                val mo = (d?.getOrNull(1) ?: (cal.get(Calendar.MONTH) + 1)) - 1
+                val day = d?.getOrNull(2) ?: cal.get(Calendar.DAY_OF_MONTH)
+                open = DatePickerDialog(ctx, { _, yy, mm, dd ->
                     val date = "%04d-%02d-%02d".format(yy, mm + 1, dd)
                     when (p.type) {
                         PromptDelegate.DateTimePrompt.Type.MONTH -> finish { p.confirm(date.take(7)) }
                         PromptDelegate.DateTimePrompt.Type.WEEK -> {
-                            val c = java.util.Calendar.getInstance().apply {
-                                minimalDaysInFirstWeek = 4; firstDayOfWeek = java.util.Calendar.MONDAY; set(yy, mm, dd)
+                            val c = Calendar.getInstance().apply {
+                                minimalDaysInFirstWeek = 4; firstDayOfWeek = Calendar.MONDAY; set(yy, mm, dd)
                             }
-                            finish { p.confirm("%04d-W%02d".format(c.getWeekYear(), c.get(java.util.Calendar.WEEK_OF_YEAR))) }
+                            finish { p.confirm("%04d-W%02d".format(c.getWeekYear(), c.get(Calendar.WEEK_OF_YEAR))) }
                         }
                         PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL -> time(h, m) { finish { p.confirm(date + "T" + it) } }
                         else -> finish { p.confirm(date) }
                     }
                 }, y, mo, day).apply {
-                    fun ms(v: String?) = v?.take(10)?.let { runCatching { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).parse(it)?.time }.getOrNull() }
+                    fun ms(v: String?) = v?.take(10)?.let { runCatching { SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(it)?.time }.getOrNull() }
                     ms(p.minValue)?.let { datePicker.minDate = it }
                     ms(p.maxValue)?.let { datePicker.maxDate = it }
                     setOnCancelListener { cancel() }
@@ -928,7 +946,7 @@ fun ContextMenuSheet(b: Browser, a: ContextAsk) {
                 }
                 CleanLinkRows(b, link, ::close)
             }
-            if (src != null && e.type == org.mozilla.geckoview.GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
+            if (src != null && e.type == GeckoSession.ContentDelegate.ContextElement.TYPE_IMAGE) {
                 if (link != null) {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
                     Text("Image", Modifier.padding(horizontal = 24.dp, vertical = 4.dp).asHeading(), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

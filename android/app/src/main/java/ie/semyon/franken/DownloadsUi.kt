@@ -53,12 +53,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 @Composable
 fun folderPicker(b: Browser, selected: (String) -> Unit): () -> Unit {
@@ -706,7 +707,7 @@ private fun DownloadActions(b: Browser, file: Download, close: () -> Unit) {
                 withContext(Dispatchers.IO) {
                     val copy = resolver.saveCopy(file.name, file.mime, folder) { out ->
                         resolver.read(file).use { it.copyTo(out, 96 * 1024) }.also { bytes ->
-                            if (file.size >= 0 && file.size != bytes) throw java.io.IOException()
+                            if (file.size >= 0 && file.size != bytes) throw IOException()
                         }
                     }
                     val removed = moving && copy.uri != file.uri && resolver.removeFile(file.location)

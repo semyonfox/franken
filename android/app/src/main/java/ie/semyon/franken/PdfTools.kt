@@ -302,10 +302,11 @@ internal fun ColumnScope.PdfTools(work: FileWork) {
                 }
             }, confirmButton = {
                 TextButton(enabled = mb != null, onClick = {
+                    val limitBytes = ((mb ?: return@TextButton) * 1_000_000).toLong() - 1
                     panel = null
                     val rows = pages.toList()
                     work.create(work.source.copyName("small", "pdf"), "application/pdf") {
-                        work.compressPdf(rows, it, (mb!! * 1_000_000).toLong() - 1)
+                        work.compressPdf(rows, it, limitBytes)
                     }
                 }) { Text("Compress") }
             }, dismissButton = { TextButton(onClick = { panel = null }) { Text("Cancel") } })

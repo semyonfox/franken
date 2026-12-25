@@ -1,5 +1,7 @@
 package ie.semyon.franken
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,9 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,18 +34,17 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -74,13 +76,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.TranslationsController.RuntimeTranslation
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
-import kotlin.coroutines.resume
 
 // every setting row, so search can find it and jump to its page
 private data class Entry(val title: String, val page: String)
@@ -177,7 +176,7 @@ private fun SettingsHome(b: Browser, ui: Ui) {
     NavRow("Accessibility", "Text size, zoom, swipe direction") { ui.settingsPage = "access" }
     Header("Advanced")
     NavRow("Files", "${b.store.downloads.size} files · ${folderLabel(b.transfers.folder)}") { ui.settingsPage = "downloads" }
-    NavRow("Extensions", "${b.extensions.size} installed") { ui.settingsPage = "extensions" }
+    NavRow("Extensions", "${b.extensions.installed.size} installed") { ui.settingsPage = "extensions" }
     NavRow("Advanced", "Export, import, about") { ui.settingsPage = "advanced" }
 }
 
@@ -462,10 +461,10 @@ private fun PrivacyPage(b: Browser, ui: Ui) {
             SiteSearch.entries.joinToString(", ") { "${it.keyword} ${it.label}" } + ".",
         Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val widgets = remember { android.appwidget.AppWidgetManager.getInstance(ctx) }
+    val ctx = LocalContext.current
+    val widgets = remember { AppWidgetManager.getInstance(ctx) }
     if (widgets.isRequestPinAppWidgetSupported) {
-        val widget = remember { android.content.ComponentName(ctx, SearchWidget::class.java) }
+        val widget = remember { ComponentName(ctx, SearchWidget::class.java) }
         // some launchers (HyperOS) place it without a word, so the row says how many are already there
         var placed by remember { mutableIntStateOf(widgets.getAppWidgetIds(widget).size) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { placed = widgets.getAppWidgetIds(widget).size }
@@ -596,19 +595,14 @@ private sealed interface UpdateCheck {
 // goes through gecko so it follows the DNS setting and doesn't send the phone's model like android's own client does
 private suspend fun checkPublished(app: FrankenApp, private: Boolean): UpdateCheck {
     val request = WebRequest.Builder(UPDATE_URL).method("HEAD").cacheMode(WebRequest.CACHE_MODE_NO_STORE).build()
-    val flags = GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS or
-        if (private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE
-    val response = withTimeoutOrNull(10_000) {
-        suspendCancellableCoroutine<WebResponse?> { waiting ->
-            GeckoWebExecutor(app.ensureRuntime()).fetch(request, flags).accept({ r ->
-                r?.body?.close()
-                if (waiting.isActive) waiting.resume(r)
-            }, { if (waiting.isActive) waiting.resume(null) })
-        }
-    } ?: return UpdateCheck.Unreachable
+    val executor = GeckoWebExecutor(app.ensureRuntime())
+    return executor.fetchAnonymous(request, timeoutMs = 10_000, private = private, use = ::publishedIn) ?: UpdateCheck.Unreachable
+}
+
+private fun publishedIn(response: WebResponse): UpdateCheck {
     if (response.statusCode != 200 || response.redirected || response.header("Content-Type") != UPDATE_TYPE) return UpdateCheck.Unavailable
-    val version = UPDATE_NAME.matchEntire(response.header("Content-Disposition").orEmpty())?.groupValues?.get(1) ?: return UpdateCheck.Unavailable
-    val order = versionOrder(version) ?: return UpdateCheck.Unavailable
+    val version = UPDATE_NAME.matchEntire(response.header("Content-Disposition").orEmpty())?.groupValues?.get(1)
+    val order = version?.let(::versionOrder) ?: return UpdateCheck.Unavailable
     return UpdateCheck.Published(version, order)
 }
 
@@ -671,7 +665,7 @@ private fun TranslationRules(b: Browser) {
     }
     for ((tag, rule) in languages) {
         val choice = if (rule == RuntimeTranslation.ALWAYS) "Always" else "Never"
-        NavRow("$choice translate ${b.languageName(tag)}", "Tap to ask again") {
+        NavRow("$choice translate ${languageName(tag)}", "Tap to ask again") {
             RuntimeTranslation.setLanguageSettings(tag, RuntimeTranslation.OFFER).accept({
                 languages = languages - tag
                 b.message = "Translation preference reset"
@@ -710,7 +704,7 @@ private fun ExtensionsPage(b: Browser, ui: Ui) {
             }
         }
     }
-    b.extensions.toList().forEach { e ->
+    b.extensions.installed.toList().forEach { e ->
         val name = e.metaData.name ?: e.id
         // the buttons are named after the extension, a bare "Remove" is useless when swiping through the list
         fun named(verb: String) = Modifier.semantics { contentDescription = "$verb $name" }
@@ -721,10 +715,10 @@ private fun ExtensionsPage(b: Browser, ui: Ui) {
             // pulled back by the buttons' own padding so their text lines up with the name
             Row(Modifier.offset(x = (-12).dp)) {
                 val enabled = e.metaData.enabled
-                TextButton(onClick = { b.setExtensionEnabled(e, !enabled) }, named(if (enabled) "Disable" else "Enable")) { Text(if (enabled) "Disable" else "Enable") }
-                b.extensionActions[e.id]?.let { a -> TextButton(onClick = { a.click(); ui.overlay = Overlay.NONE }, named("Open")) { Text("Open") } }
+                TextButton(onClick = { b.extensions.setEnabled(e, !enabled) }, named(if (enabled) "Disable" else "Enable")) { Text(if (enabled) "Disable" else "Enable") }
+                b.extensions.actions[e.id]?.let { a -> TextButton(onClick = { a.click(); ui.overlay = Overlay.NONE }, named("Open")) { Text("Open") } }
                 e.metaData.optionsPageUrl?.let { o -> TextButton(onClick = { b.newTab(o); ui.overlay = Overlay.NONE }, named("Options for")) { Text("Options") } }
-                TextButton(onClick = { b.uninstall(e) }, named("Remove")) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { b.extensions.uninstall(e) }, named("Remove")) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             }
         }
     }
@@ -732,7 +726,7 @@ private fun ExtensionsPage(b: Browser, ui: Ui) {
     Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(url, { url = it }, Modifier.weight(1f), label = { Text("Store page or .xpi link") }, singleLine = true)
         // the field's floating label takes 8dp at its top, so the button drops by the same to sit level with the box
-        TextButton(enabled = url.trim().startsWith("https://"), onClick = { b.installAny(url.trim()); url = "" }, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) { Text("Install") }
+        TextButton(enabled = url.trim().startsWith("https://"), onClick = { b.extensions.install(url.trim()); url = "" }, modifier = Modifier.padding(start = 4.dp, top = 8.dp)) { Text("Install") }
     }
 }
 

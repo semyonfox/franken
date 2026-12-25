@@ -2,6 +2,7 @@ package ie.semyon.franken
 
 import android.graphics.Bitmap
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -77,7 +78,7 @@ private fun drawMark(paths: List<List<Offset>>, thickness: Float, color: Color, 
     }
     paths.forEach { line ->
         if (line.isNotEmpty()) {
-            val path = android.graphics.Path()
+            val path = Path()
             path.moveTo(line.first().x, line.first().y)
             line.forEach { path.lineTo(it.x, it.y) }
             canvas.drawPath(path, brush)

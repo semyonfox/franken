@@ -182,13 +182,15 @@ private fun Transfer.fetch(executor: GeckoWebExecutor, address: String, from: Lo
                 response.header("Content-Length")?.let { it.toLongOrNull() != end - from } == true
             ) restartNeeded()
         }
-        checkNotNull(response.body)
         return response
     } catch (e: Throwable) {
         response.body?.close()
         throw e
     }
 }
+
+private fun Transfer.stream(executor: GeckoWebExecutor, address: String, from: Long, end: Long): InputStream =
+    checkNotNull(fetch(executor, address, from, end).body)
 
 private suspend fun Transfer.verifyNewLink(fd: FileDescriptor, executor: GeckoWebExecutor) {
     // validators are scoped to a URL. compare all saved ranges before combining
@@ -197,7 +199,7 @@ private suspend fun Transfer.verifyNewLink(fd: FileDescriptor, executor: GeckoWe
     val saved = ByteArray(buffer.size)
     for (part in parts) {
         if (part.next == part.start) continue
-        fetch(executor, refresh, part.start, part.next).body!!.use { input ->
+        stream(executor, refresh, part.start, part.next).use { input ->
             var offset = part.start
             while (offset < part.next) {
                 currentCoroutineContext().ensureActive()
@@ -264,7 +266,7 @@ private suspend fun Transfer.receive(fd: FileDescriptor, executor: GeckoWebExecu
             if (connections > 1) {
                 // probe one genuine part first. a server can advertise ranges but
                 // ignore them, or require a cookie we don't have for this request
-                second = try { fetch(executor, url, total / 3, 2 * total / 3).body }
+                second = try { stream(executor, url, total / 3, 2 * total / 3) }
                 catch (e: IOException) { if (original == null) throw e else null }
                 if (second == null) {
                     connections = 1
@@ -281,7 +283,7 @@ private suspend fun Transfer.receive(fd: FileDescriptor, executor: GeckoWebExecu
                         0 -> original
                         1 -> second
                         else -> null
-                    } ?: fetch(executor, url, part.next, part.end).body!!
+                    } ?: stream(executor, url, part.next, part.end)
                     stream.use { copyPart(fd, part, it) }
                 }
             }

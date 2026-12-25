@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -251,6 +252,8 @@ class Blocker(private val runtime: GeckoRuntime) {
 
     fun pickElement() = call(JSONObject().put("type", "pick"))
 
+    fun moveSection(done: (ok: Boolean) -> Unit) = call(JSONObject().put("type", "move")) { done(it.optBoolean("ok")) }
+
     fun resetHidden(host: String, done: (Int) -> Unit) =
         call(JSONObject().put("type", "resetHidden").put("hostname", host)) { done(it.optInt("removed")) }
 
@@ -262,8 +265,8 @@ class Blocker(private val runtime: GeckoRuntime) {
     // the page's article as paragraphs, empty when readability finds none
     fun articleText(done: (title: String, parts: List<String>) -> Unit) =
         call(JSONObject().put("type", "text")) { r ->
-            val a = r.optJSONArray("parts")
-            done(r.optString("title"), (0 until (a?.length() ?: 0)).map { a!!.optString(it) }.filter { it.isNotBlank() })
+            val parts = r.optJSONArray("parts") ?: JSONArray()
+            done(r.optString("title"), (0 until parts.length()).map(parts::optString).filter { it.isNotBlank() })
         }
 
     // the page as one html file, and the address it was made from

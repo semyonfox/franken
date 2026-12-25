@@ -1,6 +1,5 @@
 package ie.semyon.franken
 
-import android.Manifest
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.DatePickerDialog
@@ -9,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -19,14 +19,14 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.text.format.DateFormat
 import android.util.Base64
-import android.webkit.URLUtil
+import android.view.View
+import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -96,23 +96,30 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.CompletableDeferred
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.temporal.IsoFields
+import java.util.Locale
+import java.util.UUID
+import kotlin.concurrent.thread
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
-import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSession.ContentDelegate
 import org.mozilla.geckoview.GeckoSession.NavigationDelegate
-import org.mozilla.geckoview.GeckoSession.PermissionDelegate
 import org.mozilla.geckoview.GeckoSession.PermissionDelegate.ContentPermission
 import org.mozilla.geckoview.GeckoSession.ProgressDelegate
 import org.mozilla.geckoview.GeckoSession.PromptDelegate
@@ -124,16 +131,6 @@ import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.temporal.IsoFields
-import java.util.UUID
-import kotlin.concurrent.thread
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 private const val SITE_NAME = "ie.semyon.franken.site.NAME"
 private const val SITE_SCOPE = "ie.semyon.franken.site.SCOPE"
@@ -345,29 +342,14 @@ private suspend fun findIcon(runtime: GeckoRuntime, page: String, manifest: JSON
 // null for anything that goes wrong, only a cancellation is thrown. redirects aren't followed, one could lead somewhere
 // the page couldn't have named itself
 private suspend fun GeckoWebExecutor.icon(url: String, size: Int, until: Long): Bitmap? {
-    val settled = CompletableDeferred<Unit>()
-    var response: WebResponse? = null
-    var gone = false
-    // gecko throws for an address it can't use. nothing in here suspends, so this can't swallow a cancellation
-    runCatching {
-        val request = WebRequest.Builder(url).header("Accept", "image/png,image/webp,image/*;q=0.8")
-            .cacheMode(WebRequest.CACHE_MODE_NO_STORE).build()
-        fetch(request, GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS).accept({ r ->
-            if (gone) runCatching { r?.body?.close() } else response = r
-            settled.complete(Unit)
-        }, { settled.complete(Unit) })
-    }.onFailure { settled.complete(Unit) }
-    try {
-        withTimeoutOrNull(until - SystemClock.elapsedRealtime()) { settled.await() }
-        val r: WebResponse = response ?: return null
-        if (r.statusCode != 200) return null
-        return withContext(Dispatchers.IO) {
+    val request = runCatching {
+        WebRequest.Builder(url).header("Accept", "image/png,image/webp,image/*;q=0.8").cacheMode(WebRequest.CACHE_MODE_NO_STORE).build()
+    }.getOrNull() ?: return null
+    return fetchAnonymous(request, until - SystemClock.elapsedRealtime()) { r ->
+        if (r.statusCode != 200) return@fetchAnonymous null
+        withContext(Dispatchers.IO) {
             runCatching { r.bytes(until) { isActive }?.let { decodeIcon(it, size) } }.getOrNull()
         }
-    } finally {
-        // gecko holds the connection open until the stream is closed, even for an answer that comes too late
-        gone = true
-        runCatching { response?.body?.close() }
     }
 }
 
@@ -484,16 +466,16 @@ private class SitePage(val session: GeckoSession, url: String) {
 // an installed site in its own task, without the browser around it. it shares the ordinary cookies and the blocker,
 // and touches nothing the browser owns: no tabs, no history and no runtime delegates. the address shows
 // whenever the page isn't the installed site, or isn't secure
-class SiteActivity : ComponentActivity() {
+class SiteActivity : ComponentActivity(), PermissionHost {
     private val franken get() = application as FrankenApp
-    private val store get() = franken.store
+    override val store get() = franken.store
     private var site by mutableStateOf<SiteApp?>(null)
     private val pages = mutableStateListOf<SitePage>()
     private lateinit var runtime: GeckoRuntime
     private lateinit var blocker: Blocker
     private lateinit var view: GeckoView
 
-    private var permissionAsk by mutableStateOf<PermissionAsk?>(null)
+    override var permissionAsk by mutableStateOf<PermissionAsk?>(null)
     private var androidAsk: AndroidAsk? = null
     // a cancelled dialog reports nothing at all, so the result is ignored and what is granted now decides
     private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { settleAndroid() }
@@ -524,9 +506,10 @@ class SiteActivity : ComponentActivity() {
         mediaOwner = -2L - taskId
         runtime = franken.ensureRuntime()
         franken.preloadProcesses()
-        blocker = franken.blocker!!
-        // set while the browser is open, which has made these choices already
-        if (franken.toast == null) applyPrivacy()
+        blocker = franken.blocker
+        // a site opened before the browser would skip encrypted dns and https-only. toast is set while the browser is
+        // open, which has made these choices already
+        if (franken.toast == null) runtime.settings.follow(store.settings)
         sweepUploads()
         view = BrowserView(this)
 
@@ -587,30 +570,6 @@ class SiteActivity : ComponentActivity() {
         pages.forEach { it.session.close() }
         val copies = uploads
         thread { copies.deleteRecursively() }
-    }
-
-    // the user's settings as Browser.applyRuntimeSettings sets them. without them a site opened before the browser
-    // would skip encrypted dns and https-only
-    private fun applyPrivacy() {
-        val s = store.settings
-        runtime.settings.apply {
-            setForceUserScalableEnabled(s.forceZoom)
-            setPreferredColorScheme(
-                when (s.theme) {
-                    ThemeMode.SYSTEM -> GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM
-                    ThemeMode.LIGHT -> GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
-                    ThemeMode.DARK -> GeckoRuntimeSettings.COLOR_SCHEME_DARK
-                },
-            )
-            setAllowInsecureConnections(if (s.httpsOnly) GeckoRuntimeSettings.HTTPS_ONLY else GeckoRuntimeSettings.ALLOW_ALL)
-            val dns = s.dns.uri
-            if (dns != null) {
-                setTrustedRecursiveResolverUri(dns)
-                setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_FIRST)
-            } else {
-                setTrustedRecursiveResolverMode(GeckoRuntimeSettings.TRR_MODE_OFF)
-            }
-        }
     }
 
     // name and icon in recents, so the site doesn't look like a second franken
@@ -787,11 +746,11 @@ class SiteActivity : ComponentActivity() {
                     return if (request.target == NavigationDelegate.TARGET_WINDOW_NEW) GeckoResult.allow() else gate(page)
                 }
                 if (scheme in setOf("about", "data", "blob", "javascript")) return GeckoResult.allow()
-                // another app opens from a tap or a redirect soon after one, like a bank's approval step. addresses
-                // inside the phone or the browser never do
-                val local = scheme in setOf("file", "content", "resource", "chrome", "jar", "moz-extension", "view-source")
+                // another app opens from a tap or a redirect soon after one, like a bank's approval step
                 val recent = page.lastGesture > 0 && SystemClock.elapsedRealtime() - page.lastGesture < 60_000
-                if (!local && recent) openExternal(page, uri)
+                if (recent) openExternal(uri) { fallback ->
+                    if (fallback != null) page.session.loadUri(fallback) else toast("No app can open this link")
+                }
                 return GeckoResult.deny()
             }
 
@@ -828,7 +787,7 @@ class SiteActivity : ComponentActivity() {
         s.mediaSessionDelegate = object : MediaSession.Delegate {
             private fun report(session: GeckoSession, media: MediaSession, on: Boolean) {
                 val app = site ?: return
-                MediaService.play(applicationContext, mediaOwner, false, SiteMedia(media), on, page = app.name, site = addressOf(page.url))
+                MediaService.play(applicationContext, mediaOwner, false, GeckoControls(media), on, page = app.name, site = addressOf(page.url))
                 playing = if (on) session else null
             }
             override fun onPlay(session: GeckoSession, mediaSession: MediaSession) = report(session, mediaSession, true)
@@ -842,12 +801,11 @@ class SiteActivity : ComponentActivity() {
             override fun onStop(session: GeckoSession, mediaSession: MediaSession) = stopMedia(session)
             override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) = stopMedia(session)
             override fun onFullscreen(session: GeckoSession, mediaSession: MediaSession, enabled: Boolean, meta: MediaSession.ElementMetadata?) {
-                if (onScreen(session)) requestedOrientation = if (enabled && meta != null && meta.width > meta.height) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                    else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (onScreen(session)) requestedOrientation = videoOrientation(enabled, meta)
             }
         }
 
-        s.permissionDelegate = permissions
+        s.permissionDelegate = PagePermissions(this, private = false)
         s.promptDelegate = prompts
     }
 
@@ -858,34 +816,17 @@ class SiteActivity : ComponentActivity() {
         MediaService.stop(applicationContext, mediaOwner)
     }
 
-    private fun openExternal(page: SitePage, uri: String) {
-        val intent = runCatching {
-            if (uri.startsWith("intent:", true)) Intent.parseUri(uri, Intent.URI_INTENT_SCHEME) else Intent(Intent.ACTION_VIEW, Uri.parse(uri))
-        }.getOrNull() ?: return
-        intent.addCategory(Intent.CATEGORY_BROWSABLE)
-        intent.component = null
-        intent.selector = null
-        // replaces the page's own flags, which could hand out access to franken's files
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        if (runCatching { startActivity(intent) }.isSuccess) return
-        val fallback = intent.getStringExtra("browser_fallback_url")
-        if (fallback != null && isHttp(fallback)) page.session.loadUri(fallback) else toast("No app can open this link")
-    }
-
     private fun openInFranken(url: String) =
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url), this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     // the browser's own queue. it can have a question first, like a name already in use, and only the browser shows those
     private fun download(response: WebResponse) {
-        if (response.statusCode !in 200..299 && response.statusCode != 0 || response.statusCode == 206 || response.body == null) {
+        if (!response.isWholeFile || response.body == null) {
             runCatching { response.body?.close() }
             return toast("Couldn’t download the file")
         }
-        val type = response.header("Content-Type")?.substringBefore(';')?.trim()
-        // a vague type mustn't replace the suffix the site gave the file
-        val known = type?.takeIf { mimeOf("", it) != mimeOf("") }
-        val name = fileName(URLUtil.guessFileName(response.uri, response.header("Content-Disposition"), known))
-        val item = Transfer(name, mimeOf(name, type), downloadLink(response.uri), false, false, franken.transfers.folder)
+        val name = response.downloadName()
+        val item = Transfer(name, mimeOf(name, response.contentType), downloadLink(response.uri), false, false, franken.transfers.folder)
         item.attach(response)
         franken.transfers.offer(item)
         startActivity(Intent(this, MainActivity::class.java).setAction(ACTION_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -1016,22 +957,23 @@ class SiteActivity : ComponentActivity() {
 
     // ---- permissions ----------------------------------------------------------
 
-    // the page behind a question. an answer that comes after it closed or moved to another site isn't for it
-    private inner class Asker(val session: GeckoSession?) {
-        private val origin = current()
-        val here get() = origin != null && current() == origin
-        private fun current() = pages.find { it.session === session }?.let { originOf(it.url) }
-    }
+    private class AndroidAsk(val perms: List<String>, val here: () -> Boolean, val done: (Boolean) -> Unit)
 
-    private class AndroidAsk(val perms: List<String>, val page: Asker, val done: (Boolean) -> Unit)
+    override val front get() = pages.lastOrNull()?.session
+
+    override fun watchSite(session: GeckoSession): () -> Boolean {
+        fun origin() = pages.find { it.session === session }?.let { originOf(it.url) }
+        val before = origin()
+        return { before != null && origin() == before }
+    }
 
     private fun missing(perms: List<String>) = perms.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
-    private fun requestAndroid(page: Asker, perms: List<String>, done: (Boolean) -> Unit) {
+    override fun requestAndroid(session: GeckoSession, perms: List<String>, here: () -> Boolean, done: (Boolean) -> Unit) {
         val missing = missing(perms)
-        if (missing.isEmpty()) return done(true)
-        if (androidAsk != null || !visible(page.session)) return done(false)
-        androidAsk = AndroidAsk(perms, page, done)
+        if (missing.isEmpty()) return done(here())
+        if (androidAsk != null || !visible(session)) return done(false)
+        androidAsk = AndroidAsk(perms, here, done)
         if (runCatching { permissionLauncher.launch(missing.toTypedArray()) }.isFailure) settleAndroid()
     }
 
@@ -1039,97 +981,7 @@ class SiteActivity : ComponentActivity() {
         val ask = androidAsk ?: return
         // cleared first, the answer can lead straight to the next request
         androidAsk = null
-        ask.done(missing(ask.perms).isEmpty() && ask.page.here)
-    }
-
-    // a site that's allowed can still need android's own permission. without it gecko is told to ask again, see Browser
-    private fun withAndroid(page: Asker, perms: List<String>, answer: GeckoResult<Int>): GeckoResult<Int> = answer.then { v ->
-        val result = GeckoResult<Int>()
-        if (v == ContentPermission.VALUE_ALLOW) requestAndroid(page, perms) { ok ->
-            result.complete(if (ok && page.here) v else ContentPermission.VALUE_PROMPT)
-        } else result.complete(v)
-        result
-    }
-
-    // the answers are the browser's own per site ones, so website settings in franken shows and changes them
-    private fun ask(session: GeckoSession, host: String, keys: List<String>, label: (List<String>) -> String): GeckoResult<Int> {
-        val saved = store.sitePerms[host].orEmpty()
-        if (host.isBlank() || keys.any { saved[it] == BLOCK }) return GeckoResult.fromValue(ContentPermission.VALUE_DENY)
-        val pending = keys.filter { saved[it] != ALLOW }
-        if (pending.isEmpty()) return GeckoResult.fromValue(ContentPermission.VALUE_ALLOW)
-        if (!onScreen(session)) return GeckoResult.fromValue(ContentPermission.VALUE_PROMPT)
-        val result = GeckoResult<Int>()
-        permissionAsk?.onAnswer(false, false)
-        permissionAsk = PermissionAsk(host, label(pending), false, session) { allow, remember ->
-            if (permissionAsk === this) permissionAsk = null
-            if (remember) {
-                store.sitePerms[host] = store.sitePerms[host].orEmpty() + pending.associateWith { if (allow) ALLOW else BLOCK }
-                store.save()
-            }
-            result.complete(
-                when {
-                    allow -> ContentPermission.VALUE_ALLOW
-                    remember -> ContentPermission.VALUE_DENY
-                    // gecko writes a deny down for good, this one may be asked again
-                    else -> ContentPermission.VALUE_PROMPT
-                },
-            )
-        }
-        return result
-    }
-
-    private val permissions = object : PermissionDelegate {
-        override fun onAndroidPermissionsRequest(session: GeckoSession, permissions: Array<out String>?, callback: PermissionDelegate.Callback) {
-            val list = permissions?.toList().orEmpty()
-            // gecko asks for the camera and microphone through whichever window it opened last, so those go by the page
-            // on screen. the site itself is still asked about under its own session
-            val device = list.any { it == Manifest.permission.CAMERA || it == Manifest.permission.RECORD_AUDIO }
-            requestAndroid(Asker(if (device) pages.lastOrNull()?.session else session), list) { ok ->
-                if (ok) callback.grant() else callback.reject()
-            }
-        }
-
-        override fun onContentPermissionRequest(session: GeckoSession, perm: ContentPermission): GeckoResult<Int> {
-            val host = hostOf(perm.uri)
-            fun one(key: String, label: String) = ask(session, host, listOf(key)) { label }
-            return when (perm.permission) {
-                PermissionDelegate.PERMISSION_GEOLOCATION -> withAndroid(
-                    Asker(session),
-                    listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                    one("location", "know your location"),
-                )
-                PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION -> withAndroid(
-                    Asker(session),
-                    if (Build.VERSION.SDK_INT >= 33) listOf(Manifest.permission.POST_NOTIFICATIONS) else emptyList(),
-                    one("notify", "send you notifications"),
-                )
-                PermissionDelegate.PERMISSION_PERSISTENT_STORAGE, PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE ->
-                    GeckoResult.fromValue(ContentPermission.VALUE_ALLOW)
-                PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ->
-                    GeckoResult.fromValue(if (store.sitePerms[host]?.get("autoplay") == ALLOW) ContentPermission.VALUE_ALLOW else ContentPermission.VALUE_DENY)
-                PermissionDelegate.PERMISSION_XR -> GeckoResult.fromValue(ContentPermission.VALUE_DENY)
-                PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> one("drm", "play protected (DRM) video")
-                PermissionDelegate.PERMISSION_STORAGE_ACCESS -> one("storage", "use cookies while embedded on ${hostOf(perm.thirdPartyOrigin ?: "")}")
-                PermissionDelegate.PERMISSION_LOCAL_DEVICE_ACCESS, PermissionDelegate.PERMISSION_LOCAL_NETWORK_ACCESS ->
-                    one("localnet", "connect to devices on your network")
-                else -> GeckoResult.fromValue(perm.value)
-            }
-        }
-
-        override fun onMediaPermissionRequest(
-            session: GeckoSession,
-            uri: String,
-            video: Array<out PermissionDelegate.MediaSource>?,
-            audio: Array<out PermissionDelegate.MediaSource>?,
-            callback: PermissionDelegate.MediaCallback,
-        ) {
-            if (video?.isEmpty() == true || audio?.isEmpty() == true || (video == null && audio == null)) return callback.reject()
-            val page = Asker(session)
-            val wanted = listOfNotNull(video?.let { "camera" }, audio?.let { "microphone" })
-            ask(session, hostOf(uri), wanted) { "use your " + it.joinToString(" and ") }.accept { v ->
-                if (v == ContentPermission.VALUE_ALLOW && page.here) callback.grant(video?.firstOrNull(), audio?.firstOrNull()) else callback.reject()
-            }
-        }
+        ask.done(missing(ask.perms).isEmpty() && ask.here())
     }
 
     // ---- questions from the page --------------------------------------------------
@@ -1137,9 +989,9 @@ class SiteActivity : ComponentActivity() {
     private fun builder() = AlertDialog.Builder(this, dialogTheme())
 
     private fun dialogTheme(): Int {
-        val night = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val dark = when (store.settings.theme) {
-            ThemeMode.SYSTEM -> night == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            ThemeMode.SYSTEM -> night == Configuration.UI_MODE_NIGHT_YES
             ThemeMode.LIGHT -> false
             ThemeMode.DARK -> true
         }
@@ -1147,7 +999,7 @@ class SiteActivity : ComponentActivity() {
     }
 
     // what the user is looking at. any other page gets a no, its question would sit over one that didn't ask
-    private fun onScreen(session: GeckoSession) = !isFinishing && !isDestroyed && pages.lastOrNull()?.session === session
+    override fun onScreen(session: GeckoSession) = !isFinishing && !isDestroyed && pages.lastOrNull()?.session === session
 
     // android's own dialogs and pickers would open over whatever app is in front now
     private fun visible(session: GeckoSession?) =
@@ -1237,8 +1089,8 @@ class SiteActivity : ComponentActivity() {
                 setAutofillHints(autofill)
                 setText(value.orEmpty())
             }
-            val user = field("Username", options.username, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, android.view.View.AUTOFILL_HINT_USERNAME)
-            val pass = field("Password", options.password, InputType.TYPE_TEXT_VARIATION_PASSWORD, android.view.View.AUTOFILL_HINT_PASSWORD)
+            val user = field("Username", options.username, InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, View.AUTOFILL_HINT_USERNAME)
+            val pass = field("Password", options.password, InputType.TYPE_TEXT_VARIATION_PASSWORD, View.AUTOFILL_HINT_PASSWORD)
             val fields = if (onlyPassword) padded(b.context, pass) else padded(b.context, user, pass)
             val where = options.uri?.let(::addressOf)?.ifBlank { null }
             b.setTitle(if (where != null) "Sign in to $where" else "Sign in").setMessage(prompt.message).setView(fields)
@@ -1269,7 +1121,7 @@ class SiteActivity : ComponentActivity() {
                 val rows = object : ArrayAdapter<String>(b.context, android.R.layout.simple_list_item_single_choice, choices.map { it.label }) {
                     override fun areAllItemsEnabled() = false
                     override fun isEnabled(position: Int) = choices[position].let { it.items == null && !it.disabled }
-                    override fun getView(position: Int, convertView: android.view.View?, parent: android.view.ViewGroup) =
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
                         super.getView(position, convertView, parent).also { it.alpha = if (isEnabled(position)) 1f else 0.55f }
                 }
                 b.setSingleChoiceItems(rows, choices.indexOfFirst { it.selected }) { d, i ->
@@ -1285,7 +1137,7 @@ class SiteActivity : ComponentActivity() {
             val given = prompt.defaultValue.orEmpty()
             val time = runCatching { LocalTime.parse(given.substringAfter('T')) }.getOrDefault(LocalTime.now())
             fun askTime(done: (String) -> Unit) = show(ask, TimePickerDialog(this@SiteActivity, dialogTheme(), { _, h, m ->
-                done("%02d:%02d".format(java.util.Locale.ROOT, h, m))
+                done("%02d:%02d".format(Locale.ROOT, h, m))
             }, time.hour, time.minute, DateFormat.is24HourFormat(this@SiteActivity)))
 
             if (prompt.type == PromptDelegate.DateTimePrompt.Type.TIME) return askTime { ask.answer { prompt.confirm(it) } }
@@ -1296,7 +1148,7 @@ class SiteActivity : ComponentActivity() {
                     PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL -> askTime { ask.answer { prompt.confirm("${date}T$it") } }
                     PromptDelegate.DateTimePrompt.Type.MONTH -> ask.answer { prompt.confirm(date.toString().take(7)) }
                     PromptDelegate.DateTimePrompt.Type.WEEK -> ask.answer {
-                        prompt.confirm("%04d-W%02d".format(java.util.Locale.ROOT, date.get(IsoFields.WEEK_BASED_YEAR), date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)))
+                        prompt.confirm("%04d-W%02d".format(Locale.ROOT, date.get(IsoFields.WEEK_BASED_YEAR), date.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)))
                     }
                     else -> ask.answer { prompt.confirm(date.toString()) }
                 }
@@ -1401,13 +1253,6 @@ class SiteActivity : ComponentActivity() {
         const val UPLOADS = "site-uploads"
         var swept = false
     }
-}
-
-private class SiteMedia(private val m: MediaSession) : MediaControls {
-    override fun play() = m.play()
-    override fun pause() = m.pause()
-    override fun stop() = m.stop()
-    override fun seekTo(seconds: Double) = m.seekTo(seconds, false)
 }
 
 // the full host, www and port included, or for anything that isn't a web page what kind of address it is

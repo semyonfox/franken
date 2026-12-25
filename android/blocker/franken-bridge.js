@@ -10,6 +10,7 @@ import './commands.js';
 import './messaging.js';
 import './storage.js';
 import µb from './background.js';
+import { onMoveMessage, startMove } from './franken-layout.js';
 
 const DEFAULT_LISTS = [
     'user-filters',
@@ -92,6 +93,9 @@ const TEXT_JS = `(() => {
     return { title: article.title || document.title, parts };
 })()`;
 
+// ublock answers every runtime message itself, so this has to be one of its channels
+vAPI.messaging.listen({ name: 'franken-move', listener: onMoveMessage });
+
 const activeTab = async () => (await browser.tabs.query({ active: true }))[0];
 
 const handle = async msg => {
@@ -113,6 +117,12 @@ const handle = async msg => {
         const tab = await activeTab();
         if (!tab) { return { ok: false }; }
         await µb.elementPickerExec(tab.id, 0);
+        return { ok: true };
+    }
+    case 'move': {
+        const tab = await activeTab();
+        if (!tab) { return { ok: false }; }
+        await startMove(tab.id);
         return { ok: true };
     }
     case 'resetHidden': {

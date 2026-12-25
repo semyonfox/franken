@@ -5,6 +5,7 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -243,7 +244,7 @@ fun ReadAloudBar(b: Browser) {
             TextButton(
                 onClick = { r.cycleSpeed() },
                 modifier = Modifier.size(52.dp, 48.dp).semantics { contentDescription = "Reading speed ${speedLabel(speed)}, tap to change" },
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                contentPadding = PaddingValues(0.dp),
             ) { Text(speedLabel(speed), fontSize = 13.sp) }
             BarButton(Icons.Outlined.Close, "Stop reading") { r.stop() }
         }

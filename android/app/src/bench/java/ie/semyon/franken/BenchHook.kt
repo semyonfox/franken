@@ -9,11 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.lang.ref.WeakReference
 
@@ -46,8 +46,8 @@ class BenchHook : ContentProvider() {
             }
         }
         val filter = IntentFilter("ie.semyon.franken.BENCH")
-        if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-        else app.registerReceiver(receiver, filter)
+        // adb sends these, so it has to be exported. the bench build is never shipped
+        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         return true
     }
 

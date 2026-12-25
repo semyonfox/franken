@@ -9,6 +9,8 @@ Only Claude models work on this project. No GPT Sol delegates.
 ## Layout
 
 - `android/` is the Gradle project. All app code is in `android/app/src/main/java/ie/semyon/franken/`.
+- `Browser.kt` owns the tabs. State that belongs to one job has its own class (`Extensions`, `Translation`, `PagePrompts`), and code without state is a `Browser` extension function in its own file (`TabDownloads.kt`, `TabGroups.kt`, `AppLinks.kt`).
+- Tabs and installed sites (`SiteApps.kt`) are two hosts for the same engine. What both need goes in `GeckoHost.kt` or `PagePermissions.kt`, never copied.
 - `android/tools/prepare-ublock.sh` downloads uBlock and Readability into `app/src/main/assets/ublock/`. That folder is gitignored, so run it once before the first build.
 - `android/tools/bench/` holds the startup and memory benchmarks. They run against the `bench` build type.
 - `scripts/boat/` builds and tests on boat.dev sandboxes.
@@ -31,7 +33,7 @@ boat delete <id> --yes
   `cd ~; tar czf and.tgz Android/jdk Android/Sdk/build-tools/36.0.0 Android/Sdk/build-tools/37.0.0 Android/Sdk/platforms/android-37.2 Android/Sdk/licenses`
 - Read "tried and dropped" in `docs/HANDOFF.md` before any speed work.
 - `--no-snapshots` means `boat stop` deletes the boat.
-- If setup says "Unknown AVD name", run `boat-setup2.sh` on the boat again.
+- If setup fails, run `boat-setup.sh` on the boat again. It picks up where it stopped.
 - `-Pabi=arm64-v8a` switches the GeckoView artifact. The default is x86_64.
 - Never touch boats that aren't Franken's.
 

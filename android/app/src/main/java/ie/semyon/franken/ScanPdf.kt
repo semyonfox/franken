@@ -16,12 +16,9 @@ import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
 import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import org.xmlpull.v1.XmlPullParser
-import org.xmlpull.v1.XmlPullParserException
+import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.StringReader
 import java.text.Normalizer
 import kotlin.math.abs
@@ -31,7 +28,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
-import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserException
 
 // tessdata_fast eng from tesseract-ocr/tessdata_fast tag 4.1.0. bump the folder with the model so phones recopy it
 private const val MODEL_DIR = "tesseract-fast-4.1.0"
@@ -164,7 +165,7 @@ private fun Context.ocrData(): File {
         try {
             assets.open(MODEL_ASSET).use { input -> part.outputStream().use { input.copyTo(it) } }
             if (!part.renameTo(model)) throw ToolError("Text recognition couldn’t start. Save without searchable text.")
-        } catch (_: java.io.FileNotFoundException) {
+        } catch (_: FileNotFoundException) {
             throw ToolError("Text recognition isn’t included in this build. Save without searchable text.")
         } finally {
             part.delete()

@@ -385,10 +385,9 @@ fun TabCards(b: Browser, private: Boolean, selectMode: Boolean, selecting: Mutab
     val sections = when {
         s.groupBySite -> tabs.groupBy { it.host.ifBlank { "New tab" } }.map { (h, l) -> Section(h, null, l) }
         tabs.any { it.group != null } -> {
-            val grouped = tabs.filter { it.group != null }.groupBy { it.group!! }.map { (g, l) ->
-                Section(g, b.store.groups.find { it.name == g }?.let { Color(it.color) }, l)
-            }
-            grouped + listOfNotNull(tabs.filter { it.group == null }.takeIf { it.isNotEmpty() }?.let { Section("Other", null, it) })
+            val (loose, grouped) = tabs.groupBy { it.group }.entries.partition { it.key == null }
+            grouped.map { (g, l) -> Section(g, b.store.groups.find { it.name == g }?.let { Color(it.color) }, l) } +
+                loose.map { Section("Other", null, it.value) }
         }
         else -> listOf(Section(null, null, tabs))
     }

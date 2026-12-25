@@ -39,12 +39,13 @@ All the app code is in `android/app/src/main/java/ie/semyon/franken/`.
 
 | Start with | For |
 | --- | --- |
-| `Browser.kt` | Tabs, and everything Gecko reports about their pages |
+| `Browser.kt` | Tabs, and what happens when you open, close or switch one |
+| `TabDelegates.kt` | Everything Gecko reports about a tab's page |
 | `Model.kt` | Settings and saved state |
-| `Ui.kt` | The main screen: bar, new tab page, address editor and menu |
-| `Tabs.kt` | The tab switcher and tab groups |
+| `Ui.kt` | The main screen, which puts together `Bar.kt`, `NewTab.kt`, `AddressEditor.kt` and `Menu.kt` |
 | `Blocker.kt` | Talking to uBlock Origin, through the scripts in `android/blocker/` |
 | `SiteApps.kt` | Installed sites, which run without the browser around them |
+| `GeckoHost.kt` | What tabs and installed sites share |
 | `FileWorkspace.kt` | The file tools |
 
 ## Licence

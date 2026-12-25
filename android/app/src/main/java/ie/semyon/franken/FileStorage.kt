@@ -13,6 +13,8 @@ import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
+import android.widget.Toast
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -70,7 +72,7 @@ internal val Download.isApk: Boolean
 // a toast, because the result can land under the installer's dialog, and without the file name
 internal fun Browser.installApk(file: Download) {
     val context = activity
-    fun fail(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_SHORT).show()
+    fun fail(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     if (!file.isApk) return fail("This file can’t be installed")
     // deprecated in API 29 in favour of PackageInstaller sessions, but it's still how an app hands a file to the
     // system installer on API 26 to 36, with the unknown-apps setting checked by the installer
@@ -94,7 +96,7 @@ fun ContentResolver.describe(uri: Uri, fallback: String = "file", hint: String? 
     var name = fallback
     var bytes = -1L
     query(uri, columns, null, null, null)?.use { c ->
-        if (!c.moveToFirst()) throw java.io.FileNotFoundException()
+        if (!c.moveToFirst()) throw FileNotFoundException()
         else {
             val label = c.getColumnIndex(columns[0])
             val length = c.getColumnIndex(columns[1])
@@ -212,7 +214,7 @@ fun ContentResolver.newOutput(name: String, mime: String, folder: String, path: 
         }
         return DocumentsContract.createDocument(this, parent, mime, safeName) ?: throw IOException("Cannot create file")
     }
-    check(Build.VERSION.SDK_INT >= 29) { "Choose a folder first" }
+    if (Build.VERSION.SDK_INT < 29) throw IllegalStateException("Choose a folder first")
     val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, safeName)
         put(MediaStore.Downloads.MIME_TYPE, mime)

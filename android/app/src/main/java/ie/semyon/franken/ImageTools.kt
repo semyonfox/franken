@@ -4,7 +4,9 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -82,7 +84,7 @@ internal fun Bitmap.onWhite(): Bitmap {
     return result
 }
 
-@androidx.annotation.RequiresApi(29)
+@RequiresApi(29)
 private object Heic {
     fun write(image: Bitmap, dest: File, quality: Int) {
         try {
@@ -120,7 +122,7 @@ private fun FileWork.editedImage(crop: Rect, rotation: Int, pixels: IntSize, opa
     val canvas = android.graphics.Canvas(result)
     if (opaque) canvas.drawColor(android.graphics.Color.WHITE)
     val src = photo.boundsOf(crop)
-    canvas.drawBitmap(photo, src, android.graphics.Rect(0, 0, result.width, result.height), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+    canvas.drawBitmap(photo, src, android.graphics.Rect(0, 0, result.width, result.height), Paint(Paint.FILTER_BITMAP_FLAG))
     photo.recycle()
     return result
 }

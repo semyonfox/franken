@@ -1,13 +1,12 @@
 package ie.semyon.franken
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -15,13 +14,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,11 +32,13 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
-import kotlinx.coroutines.*
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.zip.ZipException
+import kotlinx.coroutines.*
 
 // scan sessions hold raw camera photos in temporary, which only the scan editor should show or hand on
 data class FileSession(val files: List<Download>, val private: Boolean = false, val temporary: File? = null, val scan: Boolean = false)
@@ -45,8 +48,8 @@ fun Throwable.toolMessage(): String = when (this) {
     is ToolError -> message.orEmpty()
     is SecurityException -> "Access expired. Open the file again from Files."
     is FileTooLarge, is OutOfMemoryError -> "This file is too large to edit on this phone."
-    is java.io.FileNotFoundException -> "File unavailable. It may have been moved or deleted."
-    is java.util.zip.ZipException -> "The archive is damaged or contains an unsafe path. Nothing was extracted."
+    is FileNotFoundException -> "File unavailable. It may have been moved or deleted."
+    is ZipException -> "The archive is damaged or contains an unsafe path. Nothing was extracted."
     else -> "Couldn’t read or save this file. The original is unchanged."
 }
 
@@ -174,7 +177,7 @@ fun ToolButton(icon: ImageVector, label: String, selected: Boolean = false, enab
     val c = MaterialTheme.colorScheme
     TextButton(onClick = action, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp),
         colors = ButtonDefaults.textButtonColors(
-            containerColor = if (selected) c.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+            containerColor = if (selected) c.primaryContainer else Color.Transparent,
             contentColor = if (selected) c.onPrimaryContainer else c.onSurface,
         )) {
         Icon(icon, null, Modifier.size(19.dp))
@@ -210,7 +213,7 @@ fun RowScope.FileTool(icon: ImageVector, label: String, enabled: Boolean = true,
         Icon(icon, null, Modifier.size(22.dp), tint = tint)
         Spacer(Modifier.height(4.dp))
         Text(label, color = tint, style = MaterialTheme.typography.labelMedium, maxLines = 2,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            textAlign = TextAlign.Center)
     }
 }
 
@@ -382,7 +385,7 @@ private fun ExportSheet(work: FileWork) {
     var name by remember(outputs) { mutableStateOf(first.file.name) }
     var folder by remember { mutableStateOf(work.b.transfers.folder) }
     val picker = folderPicker(work.b) { folder = it }
-    val needsFolder = android.os.Build.VERSION.SDK_INT < 29 && folder.isEmpty()
+    val needsFolder = Build.VERSION.SDK_INT < 29 && folder.isEmpty()
     FileSheet(if (single) "Save or share a copy" else "Save ${outputs.size} files", { work.export = emptyList() }) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (single) PlainField(name, { name = it }, "File name", Modifier.fillMaxWidth())
@@ -391,7 +394,7 @@ private fun ExportSheet(work: FileWork) {
                 else if (single) "${size(bytes)} · Save and Share both use this copy with your changes. The original stays unchanged."
                 else "${size(bytes)} · The original stays unchanged.")
             ToolButton(Icons.Outlined.FolderOpen, if (needsFolder) "Choose a folder" else folderLabel(folder), action = picker)
-            if (folder.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 29) TextButton(onClick = { folder = "" }) { Text("Use Downloads") }
+            if (folder.isNotEmpty() && Build.VERSION.SDK_INT >= 29) TextButton(onClick = { folder = "" }) { Text("Use Downloads") }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
                 if (single) OutlinedButton(onClick = { work.share(first, name) }, enabled = name.isNotBlank()) { Text("Share") }
                 Button(onClick = { work.save(name, folder) }, enabled = name.isNotBlank() && !needsFolder) { Text("Save") }

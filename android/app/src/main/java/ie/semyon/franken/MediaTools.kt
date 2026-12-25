@@ -4,6 +4,7 @@ import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.util.Log
 import android.view.TextureView
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -33,6 +34,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.ExperimentalApi
+import androidx.media3.common.util.Log as MediaLog
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.Presentation
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
@@ -110,7 +114,7 @@ private fun ClipInfo.estimate(mode: ClipMode, sourceBytes: Long, ms: Long): Long
     else -> bitrate.toLong().coerceAtLeast(0) * ms / 8000
 }
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 private suspend fun FileWork.exportMedia(
     file: File,
     info: ClipInfo,
@@ -179,6 +183,7 @@ private suspend fun FileWork.exportMedia(
     }
 }
 
+@OptIn(UnstableApi::class)
 private fun exportMessage(code: Int, mode: ClipMode): String = when (code) {
     ExportException.ERROR_CODE_IO_FILE_NOT_FOUND, ExportException.ERROR_CODE_IO_NO_PERMISSION ->
         "File unavailable. Open it again from Files."
@@ -190,11 +195,11 @@ private fun exportMessage(code: Int, mode: ClipMode): String = when (code) {
 
 private fun clipTime(ms: Long): String = "%d:%02d.%d".format(ms / 60_000, ms / 1000 % 60, ms / 100 % 10)
 
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@OptIn(UnstableApi::class)
 @Composable
 internal fun ColumnScope.MediaTools(work: FileWork) {
     // media3 logs data source uris, formats and full codec errors. keep that out of release logcat
-    remember { if (!BuildConfig.DEBUG) androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF) }
+    LaunchedEffect(Unit) { if (!BuildConfig.DEBUG) MediaLog.setLogLevel(MediaLog.LOG_LEVEL_OFF) }
     var metadata by remember { mutableStateOf<ClipInfo?>(null) }
     LaunchedEffect(work) { work.run("Reading media", opening = true, operation = { work.clipInfo() }) { metadata = it } }
     val info = metadata ?: return

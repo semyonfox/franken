@@ -1,8 +1,10 @@
 package ie.semyon.franken
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -11,15 +13,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.graphics.ImageBitmap
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
-import org.mozilla.geckoview.GeckoSession
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import org.mozilla.geckoview.GeckoSession
 
 class Tab(
     val id: Long,
@@ -563,6 +565,13 @@ class Store(context: Context) {
     fun customisedSites(): List<String> =
         (sitePerms.keys + darkSites + desktopSites + siteText.keys).filter { it.isNotBlank() }.distinct().sorted()
 
+    fun setSitePerm(host: String, key: String, value: Int) {
+        val perms = sitePerms[host].orEmpty()
+        val next = if (value == ASK) perms - key else perms + (key to value)
+        if (next.isEmpty()) sitePerms.remove(host) else sitePerms[host] = next
+        save()
+    }
+
     fun forgetSite(host: String) {
         sitePerms.remove(host)
         darkSites.remove(host)
@@ -627,7 +636,7 @@ class Store(context: Context) {
         val snap = Snapshot.takeSnapshot()
         io.execute {
             val failed = try {
-                val t0 = android.os.SystemClock.uptimeMillis()
+                val t0 = SystemClock.uptimeMillis()
                 val (copy, browsing) = snap.enter { exportJson().toString() to browsingJson().toString() }
                 // state.json is both objects as one, joined as text so the bookmarks are only written out once
                 val text = copy.dropLast(1) + "," + browsing.drop(1)
@@ -637,7 +646,7 @@ class Store(context: Context) {
                     write(copyFile, copy)
                     savedCopy = copy
                 }
-                Perf.mark("store_save", "${android.os.SystemClock.uptimeMillis() - t0} ${text.length}")
+                Perf.mark("store_save", "${SystemClock.uptimeMillis() - t0} ${text.length}")
                 false
             } catch (_: IOException) {
                 true
@@ -738,4 +747,4 @@ fun JSONObject.link() = Link(text("url"), text("title"), optLong("time"))
 fun Link.json(): JSONObject = JSONObject().put("url", url).put("title", title).put("time", time)
 
 fun hostOf(url: String): String =
-    runCatching { android.net.Uri.parse(url).host.orEmpty() }.getOrDefault("").removePrefix("www.")
+    runCatching { Uri.parse(url).host.orEmpty() }.getOrDefault("").removePrefix("www.")

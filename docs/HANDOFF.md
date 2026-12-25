@@ -2,6 +2,15 @@
 
 The newest release comes first, then the older ones, requests, and what is parked. Version numbers and hashes refer to the ARM64 APK.
 
+## Written, not built or released
+
+**Move a section up.** Website settings, "Move a section up", then tap part of the page. It goes above the section before it, with Move higher, Undo and Done in a bar. It lasts until the page reloads.
+
+- `blocker/franken-layout.js` does it with a user stylesheet and never moves the page's own nodes. Moving nodes lost the change whenever React redrew the panels, and made React throw away a server-rendered page that hadn't finished loading.
+- Both sections need an `id` and the same parent, on an https page. Tab order and screen readers keep the site's own order.
+- Run `prepare-ublock.sh` before building, it copies the two new scripts into the extension.
+- The Kotlin hasn't been compiled, and the page tests haven't run yet: `FIREFOX=/path/to/firefox node --test android/tools/layout.test.mjs`. Run them, then check it on an emulator in light, dark and dark pages before a release.
+
 ## Current release, 0.2.18
 
 0.2.18 (versionCode 21) went live on the usual download link on 23 December 2026 at 19:48 UTC. It adds offline copies of saved pages. Physical phone checks are still due.
@@ -190,7 +199,7 @@ Keep both download links in the Seol notes. Seol shows pages in a sandbox, which
 
 ## Releases
 
-0.2.15 (versionCode 18), sha256 5587ecd06086f87ffe2ede8ce72adb5b147f3f3ff795122cefb3780b2492cc5d. Same signing key, download matched and returned 206. The address field is a platform EditText (AddressField in Ui.kt) because Compose text fields don't scroll when a handle is dragged to the edge. MediaService holds Android audio focus, which GeckoView leaves to the app. Browser.rewire() reattaches live sessions after the activity is recreated. Background tabs are kept up to KEEP_SESSIONS when the app is cached. Tested on the emulator. Untested at the time: another player taking audio over for good, themed icon, private keyboard flag, website notification show(). The 0.2.16 checks above cover all four on the emulator.
+0.2.15 (versionCode 18), sha256 5587ecd06086f87ffe2ede8ce72adb5b147f3f3ff795122cefb3780b2492cc5d. Same signing key, download matched and returned 206. The address field is a platform EditText (AddressField in AddressEditor.kt) because Compose text fields don't scroll when a handle is dragged to the edge. MediaService holds Android audio focus, which GeckoView leaves to the app. Browser.rewire() reattaches live sessions after the activity is recreated. Background tabs are kept up to KEEP_SESSIONS when the app is cached. Tested on the emulator. Untested at the time: another player taking audio over for good, themed icon, private keyboard flag, website notification show(). The 0.2.16 checks above cover all four on the emulator.
 
 0.2.14: sha256 6439bc656a94ebafbd3932a6908be8ce9cad25ce279f539f89a0bc626c33dc8f. Same signing key, download matched and returned 206. A lone APK skips the file page and goes to Android's installer (Browser.fileSession setter, editStream). The media notification falls back to the page title and host, uses ic_notification, and gets a seek bar plus back and forward 10 s from Gecko's onPositionState (custom actions on Android 13+, notification actions before). Tested on the emulator.
 

@@ -1,5 +1,6 @@
 package ie.semyon.franken
 
+import android.annotation.SuppressLint
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -38,6 +39,8 @@ class WebNotifier(private val ctx: Context) : WebNotificationDelegate {
         }, IntentFilter(ACTION_DISMISSED), ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
+    // lint only sees that gecko's interface promises no thread
+    @SuppressLint("ThreadConstraint")
     override fun onShowNotification(n: WebNotification) {
         // android keeps notifications outside the app, where private browsing would leave a trace
         if (n.privateBrowsing) return n.dismiss()

@@ -17,12 +17,13 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
+import android.media.session.MediaSession as PlatformMedia
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import org.mozilla.geckoview.MediaSession as GeckoMedia
-import android.media.session.MediaSession as PlatformMedia
 
 // what the notification's buttons drive: a page's media, or read aloud
 interface MediaControls {
@@ -304,7 +305,7 @@ class MediaService : Service() {
                     override fun onSeekTo(pos: Long) { if (seekable()) controls?.seekTo(pos / 1000.0) }
                     override fun onRewind() = skip(-SKIP)
                     override fun onFastForward() = skip(SKIP)
-                    override fun onCustomAction(action: String, extras: android.os.Bundle?) {
+                    override fun onCustomAction(action: String, extras: Bundle?) {
                         when (action) { ACTION_BACK -> skip(-SKIP); ACTION_FORWARD -> skip(SKIP) }
                     }
                 })

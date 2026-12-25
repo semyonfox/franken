@@ -50,13 +50,8 @@ fun Browser.shareImage(tab: Tab, src: String, copy: Boolean) {
         message = failed
         return
     }
-    // same choice as downloadUrl: the executor can't use a group's container, so a group gets no cookies at all
-    // rather than the default tab's. read now, the tab can change group while the image loads
-    val flags = when {
-        tab.private -> GeckoWebExecutor.FETCH_FLAGS_PRIVATE
-        tab.group != null -> GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS
-        else -> GeckoWebExecutor.FETCH_FLAGS_NONE
-    }
+    // read now, the tab can change group while the image loads
+    val flags = tab.fetchFlags
     // a session belongs to one container, so a move to another group shows up as a new one. a changed #fragment is
     // still the same page
     val session = tab.session
@@ -198,7 +193,7 @@ private suspend fun InputStream.saveImage(file: File): Long {
 }
 
 // Uri.decode reads the result as UTF-8, which ruins an image that isn't base64
-private fun decodeDataUri(src: String): ByteArray {
+internal fun decodeDataUri(src: String): ByteArray {
     if (src.length > MAX_IMAGE_BYTES) throw FileTooLarge()
     val comma = src.indexOf(',')
     if (comma < 0) throw IOException()

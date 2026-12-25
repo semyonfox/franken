@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runInterruptible
@@ -19,7 +18,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.WebRequest
-import org.mozilla.geckoview.WebResponse
 import java.io.ByteArrayOutputStream
 import java.net.URLEncoder
 
@@ -135,52 +133,28 @@ private fun mayAsk(b: Browser, tab: Tab, engine: Engine): Boolean =
         !tab.private && b.store.suggestEngine == engine && allowed(b, engine) &&
         SystemClock.elapsedRealtime() >= (restUntil[engine] ?: 0L)
 
-// a stream that won't close is gecko's to clean up, and no reason to take the browser down
-private fun WebResponse.drop() {
-    runCatching { body?.close() }
-}
-
 // [claim] has the last word once a slot is free, nothing is sent when it says no
 private suspend fun GeckoWebExecutor.suggest(engine: Engine, query: String, claim: () -> Boolean): List<String> {
     val url = engine.suggestUrl ?: return emptyList()
+    val request = WebRequest.Builder(url + URLEncoder.encode(query, "UTF-8")).cacheMode(WebRequest.CACHE_MODE_NO_STORE).build()
     slots.acquire()
-    val settled = CompletableDeferred<Unit>()
-    var response: WebResponse? = null
-    var gone = false
-    // runs once per slot, whichever way the request ends. releasing twice would throw
-    fun settle() {
-        if (settled.complete(Unit)) slots.release()
+    if (!runCatching(claim).getOrDefault(false)) {
+        slots.release()
+        return emptyList()
     }
-    // nothing in here suspends, so catching everything can't swallow a cancellation
-    runCatching {
-        if (!claim()) return@runCatching settle()
-        // gecko's own network stack, so the dns over https setting applies. nothing is written to its cache
-        val request = WebRequest.Builder(url + URLEncoder.encode(query, "UTF-8")).cacheMode(WebRequest.CACHE_MODE_NO_STORE).build()
-        fetch(request, GeckoWebExecutor.FETCH_FLAGS_ANONYMOUS or GeckoWebExecutor.FETCH_FLAGS_NO_REDIRECTS).accept({ r ->
-            if (gone) r?.drop() else response = r
-            settle()
-        }, {
-            // offline, a redirect or a bad certificate. suggestions are a nicety, so there is nothing to tell the user
-            settle()
-        })
-    }.onFailure { settle() }
-    try {
-        settled.await()
-        val r: WebResponse = response ?: return emptyList()
+    // offline, a redirect or a bad certificate gives null. suggestions are a nicety, so nothing is said about it
+    return fetchAnonymous(request, settled = slots::release) { r ->
         if (r.statusCode == 403 || r.statusCode == 429 || r.statusCode >= 500) restUntil[engine] = SystemClock.elapsedRealtime() + REST_MS
         val body = r.body
-        if (r.statusCode != 200 || body == null) return emptyList()
-        return runInterruptible(Dispatchers.IO) {
+        if (r.statusCode != 200 || body == null) return@fetchAnonymous emptyList()
+        runInterruptible(Dispatchers.IO) {
             runCatching {
                 val bytes = ByteArrayOutputStream()
                 body.copyBounded(bytes, MAX_BYTES)
                 parseSuggestions(bytes.toString("UTF-8"), query)
             }.getOrDefault(emptyList())
         }
-    } finally {
-        gone = true
-        response?.drop()
-    }
+    }.orEmpty()
 }
 
 private fun parseSuggestions(json: String, query: String): List<String> {

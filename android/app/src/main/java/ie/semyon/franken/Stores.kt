@@ -90,7 +90,7 @@ fun crxToXpi(crx: ByteArray, geckoId: String): ByteArray {
 }
 
 private fun geckoManifest(text: String, geckoId: String): String {
-    val m = JSONObject(text.removePrefix("﻿"))
+    val m = JSONObject(text.removePrefix("\uFEFF"))
     val bss = m.optJSONObject("browser_specific_settings") ?: JSONObject().also { m.put("browser_specific_settings", it) }
     val gecko = bss.optJSONObject("gecko") ?: JSONObject().also { bss.put("gecko", it) }
     if (!gecko.has("id")) gecko.put("id", geckoId)

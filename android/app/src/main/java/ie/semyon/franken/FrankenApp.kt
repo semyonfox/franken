@@ -1,6 +1,8 @@
 package ie.semyon.franken
 
 import android.app.Application
+import android.os.Process
+import java.io.File
 import org.mozilla.gecko.process.GeckoProcessManager
 import org.mozilla.gecko.process.GeckoProcessType
 import org.mozilla.geckoview.ContentBlocking
@@ -13,7 +15,8 @@ class FrankenApp : Application() {
     // class too and must not start their own runtime
     var runtime: GeckoRuntime? = null
         private set
-    var blocker: Blocker? = null
+    // comes with the runtime
+    lateinit var blocker: Blocker
         private set
     val store by lazy { Perf.section("store.load") { Store(this).also { it.load() } } }
     val transfers by lazy { Transfers(this) }
@@ -25,7 +28,7 @@ class FrankenApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        if (BuildConfig.BENCH) Perf.markAt("process_start", android.os.Process.getStartUptimeMillis(), android.os.Process.myPid())
+        if (BuildConfig.BENCH) Perf.markAt("process_start", Process.getStartUptimeMillis(), Process.myPid())
     }
 
     fun ensureRuntime(): GeckoRuntime {
@@ -95,7 +98,7 @@ class FrankenApp : Application() {
 
     // this geckoview build lets the pref decide signing, and chrome/edge extensions are repackaged so can't carry
     // a mozilla signature. every install still goes through franken's permission prompt
-    private fun geckoConfig() = java.io.File(filesDir, "geckoview-config.yaml").apply {
+    private fun geckoConfig() = File(filesDir, "geckoview-config.yaml").apply {
         // fingerprintingProtection is firefox's strict-mode set (canvas, fonts, hardware details), not the
         // resistFingerprinting one that breaks timezones and sites
         writeText(
@@ -106,7 +109,7 @@ class FrankenApp : Application() {
                 // 10 s, past android's 5 s input anr, so give up and restart it sooner
                 "  layers.gpu-process.ipc_reply_timeout_ms: 3000\n" +
                 // tools/bench tries gecko prefs without a rebuild, lines like "  some.pref: value"
-                (if (BuildConfig.BENCH) java.io.File(filesDir, "bench-prefs.yaml").takeIf { it.exists() }?.readText().orEmpty() else ""),
+                (if (BuildConfig.BENCH) File(filesDir, "bench-prefs.yaml").takeIf { it.exists() }?.readText().orEmpty() else ""),
         )
     }
 }

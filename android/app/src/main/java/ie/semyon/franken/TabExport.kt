@@ -92,14 +92,17 @@ private fun shareTabList(b: Browser, format: TabListFormat) {
     if (tabs.isEmpty()) { b.message = "No open tabs to share"; return }
     val text = renderTabs(format, tabs)
     val subject = "${tabCount(tabs.size)} from Franken"
-    if (format != TabListFormat.HTML && text.length <= MAX_INLINE_CHARS) return b.shareText(text, subject)
+    if (format != TabListFormat.HTML && text.length <= MAX_INLINE_CHARS) {
+        b.shareText(text, subject)
+        return
+    }
 
     val activity = b.activity
     val ctx = activity.applicationContext
     thread {
         // under Download/ in the app's external files, the one place the manifest's FileProvider already serves
         val uri = runCatching {
-            val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!, "tab-export")
+            val dir = File(checkNotNull(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)), "tab-export")
             dir.mkdirs()
             // the app that received an older export has long since read it
             val dayAgo = System.currentTimeMillis() - 86_400_000
