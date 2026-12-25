@@ -32,9 +32,19 @@ All on one Android 16 emulator.
 
 Not tested: any physical phone, other Android versions, offline copies in groups, and reader mode, read aloud and the element picker after the bridge change.
 
-### Known issue
+### Known issues
 
 Opening a site uBlock blocks outright, like doubleclick.net, shows no block page. The address bar changes but the last page stays on screen, or a white one in a new tab. 0.2.17 does the same.
+
+Hide items has these gaps, all found by reading the code:
+
+- "Show hidden items again" finds nothing on a `www.` site, and hiding a picture hides it on every site.
+- Hidden items aren't in backups, and "Reset settings for this site" leaves them in place.
+- Turning ad blocking off for a site brings its hidden items back.
+- Hiding something in a private tab saves the site's name and the date.
+- The picker is uBlock's own and still reads like a tool for filter authors.
+
+The emulator check list is in [CHECKS.md](CHECKS.md).
 
 ## Previous release, 0.2.17
 

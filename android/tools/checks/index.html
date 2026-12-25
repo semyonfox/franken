@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Check page</title>
+<style>
+  body { font: 18px/1.5 sans-serif; margin: 24px; }
+  section { border: 2px solid; padding: 16px; margin: 16px 0; }
+  img { display: block; width: 240px; }
+</style>
+<h1>Check page</h1>
+<section id="first">First section</section>
+<section id="second">Second section</section>
+<!-- one address for the picture whichever site shows the page -->
+<img src="http://pics.10-0-2-2.nip.io:8000/picture.svg" alt="Blue picture">
+<p><a href="picture.svg" download="picture.svg">Download the picture</a></p>
+<form><label>Note <input name="note"></label></form>
+<p id="login"></p>
+<p><button type="button">Sign in</button></p>
+<script>
+  // a stand-in for a login, a cookie that should outlive an app update
+  const show = () => { login.textContent = document.cookie.includes('user=') ? 'Signed in' : 'Signed out'; };
+  document.querySelector('button').onclick = () => { document.cookie = 'user=check; max-age=604800; path=/'; show(); };
+  show();
+</script>
