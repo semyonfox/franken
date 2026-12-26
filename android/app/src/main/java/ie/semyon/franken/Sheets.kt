@@ -184,12 +184,6 @@ fun SiteSheet(b: Browser, ui: Ui) {
             }
             HorizontalDivider(Modifier.padding(top = 10.dp))
             if (b.blocker.ready) {
-                if (tab.url.startsWith("https://")) {
-                    SheetRow("Move a section up") {
-                        ui.overlay = Overlay.NONE
-                        b.blocker.moveSection { ok -> if (!ok) b.message = "Can’t move sections on this page" }
-                    }
-                }
                 SheetRow("Show hidden items again") {
                     // the message shows behind the sheet
                     ui.overlay = Overlay.NONE

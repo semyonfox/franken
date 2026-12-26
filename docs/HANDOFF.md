@@ -4,14 +4,11 @@ The newest release comes first, then the older ones, requests, and what is parke
 
 ## Written, not built or released
 
-**Move a section up.** Website settings, "Move a section up", then tap part of the page. It goes above the section before it, with Move higher, Undo and Done in a bar. It lasts until the page reloads.
-
-- `blocker/franken-layout.js` does it with a user stylesheet and never moves the page's own nodes. Moving nodes lost the change whenever React redrew the panels, and made React throw away a server-rendered page that hadn't finished loading.
-- Both sections need an `id` and the same parent, on an https page. Tab order and screen readers keep the site's own order.
-- Run `prepare-ublock.sh` before building, it copies the two new scripts into the extension.
-- It compiles, and all six page tests pass in desktop Firefox 162: `FIREFOX=/path/to/firefox node --test android/tools/layout.test.mjs`. On an emulator it moved a section on a W3C page and Undo ran, in dark only.
-- Once something has moved, the bar wraps on a phone screen and "Done" is half cut off at the bottom.
-- An inline element, like a bare link, next to the sections makes it refuse with "That part can't be moved".
+- **Hide items.** "Show hidden items again" now works on `www.` sites, and hiding a picture only hides it on that site. `blocker/franken-hidden.js` does both.
+- **The browser code is split into smaller files.** Nothing a user sees should change.
+- Run `prepare-ublock.sh` again before building, or the APK keeps the old scripts.
+- An update over 0.2.18 on an emulator kept tabs, groups, history, saved pages, downloads, settings, a login and hidden items. It hasn't been tried on a phone.
+- "Move a section up" was written and then dropped, because a move only lasted until the page reloaded. The code is in the history before the commit that removes it.
 
 ## Current release, 0.2.18
 

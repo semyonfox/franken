@@ -10,7 +10,6 @@ import './commands.js';
 import './messaging.js';
 import './storage.js';
 import µb from './background.js';
-import { onMoveMessage, startMove } from './franken-layout.js';
 import { onlyOn, withoutHidden } from './franken-hidden.js';
 
 const DEFAULT_LISTS = [
@@ -94,8 +93,6 @@ const TEXT_JS = `(() => {
     return { title: article.title || document.title, parts };
 })()`;
 
-// ublock answers every runtime message itself, so this has to be one of its channels
-vAPI.messaging.listen({ name: 'franken-move', listener: onMoveMessage });
 // the picker's save, the only thing that calls this with a page
 const { createUserFilters } = µb;
 µb.createUserFilters = function(details) {
@@ -124,12 +121,6 @@ const handle = async msg => {
         const tab = await activeTab();
         if (!tab) { return { ok: false }; }
         await µb.elementPickerExec(tab.id, 0);
-        return { ok: true };
-    }
-    case 'move': {
-        const tab = await activeTab();
-        if (!tab) { return { ok: false }; }
-        await startMove(tab.id);
         return { ok: true };
     }
     case 'resetHidden': {

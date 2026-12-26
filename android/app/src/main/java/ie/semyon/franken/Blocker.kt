@@ -252,8 +252,6 @@ class Blocker(private val runtime: GeckoRuntime) {
 
     fun pickElement() = call(JSONObject().put("type", "pick"))
 
-    fun moveSection(done: (ok: Boolean) -> Unit) = call(JSONObject().put("type", "move")) { done(it.optBoolean("ok")) }
-
     fun resetHidden(host: String, done: (Int) -> Unit) =
         call(JSONObject().put("type", "resetHidden").put("hostname", host)) { done(it.optInt("removed")) }
 
