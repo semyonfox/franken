@@ -102,6 +102,16 @@ const { createUserFilters } = µb;
 
 const activeTab = async () => (await browser.tabs.query({ active: true }))[0];
 
+// a new or restored tab is blank until its page is let through and the site answers
+const firstPage = tabId => new Promise(resolve => {
+    const listener = (id, { url }) => {
+        if (id !== tabId || !url || url === 'about:blank') { return; }
+        browser.tabs.onUpdated.removeListener(listener);
+        resolve();
+    };
+    browser.tabs.onUpdated.addListener(listener);
+});
+
 const handle = async msg => {
     await whenReady();
     switch (msg.type) {
@@ -120,6 +130,11 @@ const handle = async msg => {
     case 'pick': {
         const tab = await activeTab();
         if (!tab) { return { ok: false }; }
+        // a picker opened in the blank tab is gone as soon as the page arrives
+        if (tab.url === 'about:blank') {
+            await firstPage(tab.id);
+            if ((await activeTab())?.id !== tab.id) { return { ok: false }; }
+        }
         await µb.elementPickerExec(tab.id, 0);
         return { ok: true };
     }
