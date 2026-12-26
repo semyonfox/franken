@@ -1,6 +1,6 @@
 # Features
 
-What Franken does as of 0.2.18. Names in brackets are the browsers whose version of the idea it follows, mostly from Juxtopposed's review. Many of the smaller choices are there to avoid a mistake the review found in another browser.
+What Franken does as of 0.2.19. Names in brackets are the browsers whose version of the idea it follows, mostly from Juxtopposed's review. Many of the smaller choices are there to avoid a mistake the review found in another browser.
 
 What still needs checking on a real phone is in [HANDOFF.md](HANDOFF.md).
 

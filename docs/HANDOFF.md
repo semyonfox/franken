@@ -177,9 +177,9 @@ Memory is PSS. The link test used an existing profile, so it doesn't include uBl
 
 ### Still to check on a phone
 
-None of this has been done as of 0.2.18, and the emulator results don't cover it.
+None of this has been done as of 0.2.19, and the emulator results don't cover it.
 
-- Install 0.2.18 over the version already on the phone, with real groups and logins, then look through tabs, history and bookmarks.
+- Install 0.2.19 over the version already on the phone, with real groups and logins, then look through tabs, history and bookmarks.
 - Save a page with an offline copy, turn on aeroplane mode and open it from Saved.
 - Pin an installed site, a shortcut and the search widget on the Xiaomi, since HyperOS handles pinning its own way.
 - Fill a login and use a passkey with Bitwarden, which decides for itself whether to trust Franken.
