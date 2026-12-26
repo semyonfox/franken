@@ -102,6 +102,26 @@ const { createUserFilters } = µb;
 
 const activeTab = async () => (await browser.tabs.query({ active: true }))[0];
 
+// a reopened tab is blank until its page is let through and the site answers. false when that takes too long or the tab
+// closes, so a tap can't open the picker on some later page
+const PAGE_WAIT_MS = 30_000;
+const waitingTabs = new Set();
+const firstPage = tabId => new Promise(resolve => {
+    const done = ok => {
+        clearTimeout(timer);
+        browser.tabs.onUpdated.removeListener(updated);
+        browser.tabs.onRemoved.removeListener(removed);
+        waitingTabs.delete(tabId);
+        resolve(ok);
+    };
+    const updated = (id, { url }) => { if (id === tabId && url && url !== 'about:blank') { done(true); } };
+    const removed = id => { if (id === tabId) { done(false); } };
+    const timer = setTimeout(done, PAGE_WAIT_MS, false);
+    waitingTabs.add(tabId);
+    browser.tabs.onUpdated.addListener(updated);
+    browser.tabs.onRemoved.addListener(removed);
+});
+
 const handle = async msg => {
     await whenReady();
     switch (msg.type) {
@@ -120,6 +140,11 @@ const handle = async msg => {
     case 'pick': {
         const tab = await activeTab();
         if (!tab) { return { ok: false }; }
+        // a picker opened in the blank tab is gone as soon as the page arrives
+        if (tab.url === 'about:blank') {
+            if (waitingTabs.has(tab.id) || !await firstPage(tab.id)) { return { ok: false }; }
+            if ((await activeTab())?.id !== tab.id) { return { ok: false }; }
+        }
         await µb.elementPickerExec(tab.id, 0);
         return { ok: true };
     }
