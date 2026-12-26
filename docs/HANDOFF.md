@@ -2,15 +2,34 @@
 
 The newest release comes first, then the older ones, requests, and what is parked. Version numbers and hashes refer to the ARM64 APK.
 
-## Written, not built or released
+## Current release, 0.2.19
+
+0.2.19 (versionCode 22) went live on the usual download link on 26 December 2026 at 17:40 UTC. It fixes Hide items. Physical phone checks are still due.
+
+- The ARM64 APK is 109.1 MB (109057005 bytes), sha256 0b91e0ec43725cc0d4faabafb03f68970d3dda1a1a35a89b5689c2ee9e917594. The signing key is the same as 0.2.18, the public download matched the hash and a byte range returned 206.
+- Anyone with the link can download it until 26 December 2027 at 17:39 UTC.
+
+### What changed
 
 - **Hide items.** "Show hidden items again" now works on `www.` sites, and hiding a picture only hides it on that site. `blocker/franken-hidden.js` does both.
+- Pictures hidden with 0.2.18 or older stay hidden everywhere until they're brought back on the site where they were hidden.
 - **The browser code is split into smaller files.** Nothing a user sees should change.
-- Run `prepare-ublock.sh` again before building, or the APK keeps the old scripts.
-- An update over 0.2.18 on an emulator kept tabs, groups, history, saved pages, downloads, settings, a login and hidden items. It hasn't been tried on a phone.
 - "Move a section up" was written and then dropped, because a move only lasted until the page reloaded. The code is in the history before the commit that removes it.
 
-## Current release, 0.2.18
+### What was tested
+
+All on one Android 16 emulator.
+
+- An update over 0.2.18 kept tabs, a group, history, saved pages, settings, a login and a hidden section. Bringing that section back and hiding it again both worked, with no crashes.
+- The signed APK, through ARM translation, installed over 0.2.18, started and kept its saved data. It was too slow there to load a page, and so was 0.2.18.
+
+Not tested: any physical phone, a page loaded in the ARM64 build, and light mode, private tabs, large text, downloads, backup import and installed sites on the final build.
+
+### Known issue
+
+Tapping Hide items right after reopening the app, while the page is still blank, does nothing. 0.2.18 does the same.
+
+## Previous release, 0.2.18
 
 0.2.18 (versionCode 21) went live on the usual download link on 23 December 2026 at 19:48 UTC. It adds offline copies of saved pages. Physical phone checks are still due.
 
@@ -46,7 +65,7 @@ Not tested: any physical phone, other Android versions, offline copies in groups
 
 Opening a site uBlock blocks outright, like doubleclick.net, shows no block page. The address bar changes but the last page stays on screen, or a white one in a new tab. 0.2.17 does the same.
 
-## Previous release, 0.2.17
+## Earlier release, 0.2.17
 
 0.2.17 (versionCode 20) went live on the usual download link on 23 December 2026 at 16:36 UTC. It only changes how Franken starts. Physical phone checks are still due.
 
