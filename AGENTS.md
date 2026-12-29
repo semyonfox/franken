@@ -14,6 +14,7 @@ Only Claude models work on this project. No GPT Sol delegates.
 - `android/tools/prepare-ublock.sh` downloads uBlock and Readability into `app/src/main/assets/ublock/`. That folder is gitignored, so run it once before the first build.
 - `android/tools/bench/` holds the startup and memory benchmarks. They run against the `bench` build type.
 - `scripts/boat/` builds and tests on boat.dev sandboxes.
+- `docs/DESIGN.md` has the design rules and why the engine and blocker were chosen. Read it before adding a feature.
 - `docs/FEATURES.md` lists what has shipped. Update it when a feature is added or dropped.
 - `docs/HANDOFF.md` has the release notes, test results and open work.
 - The repo is public. Keep hostnames, private addresses and personal details out of it, and push only `main`, never `--all` or `--mirror`.
@@ -31,7 +32,7 @@ boat delete <id> --yes
 
 - The boat has no JDK or Android SDK. Copy them from `server` before the first build, then unpack in the boat's home folder:
   `cd ~; tar czf and.tgz Android/jdk Android/Sdk/build-tools/36.0.0 Android/Sdk/build-tools/37.0.0 Android/Sdk/platforms/android-37.2 Android/Sdk/licenses`
-- Read "tried and dropped" in `docs/HANDOFF.md` before any speed work.
+- Read "tried and dropped" in `docs/HANDOFF.md` and "early speed tests" in `docs/DESIGN.md` before any speed work.
 - `--no-snapshots` means `boat stop` deletes the boat.
 - If setup fails, run `boat-setup.sh` on the boat again. It picks up where it stopped.
 - `-Pabi=arm64-v8a` switches the GeckoView artifact. The default is x86_64.

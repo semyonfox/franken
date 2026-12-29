@@ -18,7 +18,7 @@ It's in active development and has mostly been tested on emulators, so expect ro
 - **Push notifications** through UnifiedPush, without Google.
 - **No telemetry.**
 
-[docs/FEATURES.md](docs/FEATURES.md) has the full list, and [docs/HANDOFF.md](docs/HANDOFF.md) has the release notes, test results and open work.
+[docs/FEATURES.md](docs/FEATURES.md) has the full list, [docs/DESIGN.md](docs/DESIGN.md) has the reasons behind it, and [docs/HANDOFF.md](docs/HANDOFF.md) has the release notes, test results and open work.
 
 ## Building
 
