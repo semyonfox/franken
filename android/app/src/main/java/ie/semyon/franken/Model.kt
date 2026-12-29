@@ -211,7 +211,8 @@ class Settings {
     var lockPrivate by mutableStateOf(true)
     var httpsOnly by mutableStateOf(true)
     var dns by mutableStateOf(Dns.OFF)
-    var mostVisited by mutableStateOf(false)
+    var mostVisited by mutableStateOf(true)
+    var recentTabs by mutableStateOf(true)
     var cleanLinks by mutableStateOf(true)
     // keyword of a CustomSearch used as the default instead of engine, see CustomEngines.kt
     var customEngine by mutableStateOf<String?>(null)
@@ -246,6 +247,7 @@ class Settings {
         put("httpsOnly", httpsOnly)
         put("dns", dns.name)
         put("mostVisited", mostVisited)
+        put("recentTabs", recentTabs)
         put("cleanLinks", cleanLinks)
         put("customEngine", customEngine ?: "")
         put("menuOn", JSONArray(menuOn.map { it.name }))
@@ -284,6 +286,7 @@ class Settings {
         httpsOnly = o.optBoolean("httpsOnly", httpsOnly)
         dns = enumOr(o.optString("dns"), dns)
         mostVisited = o.optBoolean("mostVisited", mostVisited)
+        recentTabs = o.optBoolean("recentTabs", recentTabs)
         cleanLinks = o.optBoolean("cleanLinks", cleanLinks)
         customEngine = o.text("customEngine").ifBlank { null }
         // a menu item added since the menu was saved starts on, as on a fresh install. 0.2.2 and older didn't

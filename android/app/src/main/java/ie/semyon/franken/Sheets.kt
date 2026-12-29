@@ -358,7 +358,7 @@ private fun shortcutProblem(url: String?, others: List<Link>): String? {
 }
 
 // "Bbc" for bbc.co.uk. the whole host where the first part says little, like en.wikipedia.org, an ip or one of several ports
-private fun shortcutName(url: String): String {
+fun shortcutName(url: String): String {
     val host = hostOf(url).ifEmpty { return url.take(40) }
     val port = Uri.parse(url).port
     if (port != -1) return "$host:$port"

@@ -87,7 +87,7 @@ private data class Entry(val title: String, val page: String)
 private val INDEX = listOf(
     Entry("Theme", "look"), Entry("Skin: solid or glass", "look"), Entry("Bar position, top or bottom", "look"),
     Entry("Toolbar editor", "toolbar"), Entry("Layout presets", "toolbar"), Entry("Menu items", "menu"),
-    Entry("Gestures", "gestures"), Entry("Swipe the bar to switch tabs", "gestures"), Entry("Most visited row", "look"),
+    Entry("Gestures", "gestures"), Entry("Swipe the bar to switch tabs", "gestures"), Entry("Most visited sites on a new tab", "look"), Entry("Open tabs on a new tab", "look"),
     Entry("Ad block level", "privacy"), Entry("Tracking protection", "privacy"), Entry("Clean links", "privacy"), Entry("HTTPS-only mode", "privacy"),
     Entry("DNS over HTTPS", "privacy"), Entry("Push notifications, ntfy", "privacy"), Entry("Clear data on exit", "privacy"), Entry("History", "history"), Entry("Clear history", "history"), Entry("Lock private tabs", "privacy"),
     Entry("Burn everything", "privacy"), Entry("Search engine", "privacy"), Entry("Search suggestions", "privacy"), Entry("Search widget", "privacy"), Entry("Search keywords", "privacy"), Entry("Passwords and autofill", "privacy"),
@@ -236,7 +236,8 @@ private fun LookPage(b: Browser) {
         s.hideStatusBar = it; save(); b.activity.setFullscreen(b.fullscreen)
     }
     Header("New tab")
-    SwitchRow("Most visited row", "Built from your history on this phone", s.mostVisited) { s.mostVisited = it; save() }
+    SwitchRow("Open tabs", "The two you used last, never private ones", s.recentTabs) { s.recentTabs = it; save() }
+    SwitchRow("Most visited sites", "Built from your history on this phone", s.mostVisited) { s.mostVisited = it; save() }
     Choice("Close tabs automatically", AutoClose.entries, s.autoClose, { it.label }) { s.autoClose = it; b.store.save(); b.autoClose() }
     Text(
         "Counts from when you last opened a tab. Pinned and private tabs stay, and closed ones go to recently closed.",

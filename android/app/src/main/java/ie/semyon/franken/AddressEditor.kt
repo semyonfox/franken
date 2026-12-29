@@ -77,14 +77,11 @@ fun EditAddress(b: Browser, ui: Ui) {
     val edit = { text: String, byHand: Boolean -> value = text; typed = byHand }
     val q = value.trim()
     val copiedLink = remember { hasCopiedLink(b.activity) }
-    // private tabs only see private ones, and a group only its own, since the same site in another container is
-    // another login
-    fun switchable() = b.tabsIn(tab.private).filter { it !== tab && !it.isBlank && it.group == tab.group }
     // kept current while pages load or close behind the editor
     val openTabs by remember(q, tab) {
         derivedStateOf {
             if (q.isEmpty()) emptyList<Tab>()
-            else switchable()
+            else b.switchable(tab)
                 .filter { it.title.contains(q, ignoreCase = true) || it.url.contains(q, ignoreCase = true) }
                 .sortedByDescending { it.lastUsed }
                 .distinctBy { tabKey(it.url) }.take(3)
@@ -145,7 +142,7 @@ fun EditAddress(b: Browser, ui: Ui) {
                 SuggestionRow(Icons.Outlined.TabIcon, t.title.ifBlank { hostOf(t.url) }, "Switch to tab · ${shortUrl(t.url)}", MaterialTheme.colorScheme.primary) {
                     // asked again on the tap, the tab may have closed or changed group since this row was drawn.
                     // selecting a closed one would bring its page back to life outside the tab list
-                    if (b.active === tab && t in switchable()) {
+                    if (b.active === tab && t in b.switchable(tab)) {
                         ui.editing = false
                         b.select(t)
                     }
