@@ -17,8 +17,8 @@ android {
         applicationId = "ie.semyon.franken"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.2.19"
+        versionCode = 23
+        versionName = "0.2.20"
         ndk { abiFilters += abi }
         buildConfigField("boolean", "BENCH", "false")
     }
