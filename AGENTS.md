@@ -6,6 +6,8 @@ An Android browser in Kotlin and Jetpack Compose on GeckoView, with uBlock Origi
 
 Only Claude models work on this project. No GPT Sol delegates.
 
+Before a product, interface, privacy or performance decision, read `docs/principles.md` and name the rule that decides it. Ask Semyon when none does. Only he changes a confirmed rule.
+
 ## Layout
 
 - `android/` is the Gradle project. All app code is in `android/app/src/main/java/ie/semyon/franken/`.
