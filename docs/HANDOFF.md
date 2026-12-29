@@ -2,7 +2,30 @@
 
 The newest release comes first, then the older ones, requests, and what is parked. Version numbers and hashes refer to the ARM64 APK.
 
-## Current release, 0.2.19
+## Current release, 0.2.20
+
+0.2.20 (versionCode 23) went live on the usual download link and as [a GitHub release](https://github.com/semyonfox/franken/releases/tag/v0.2.20) on 29 December 2026 at 21:38 UTC. It adds open tabs and most visited sites to the new tab page, and it's the first version with Franken's own release key. Physical phone checks are still due.
+
+- The ARM64 APK is 109.1 MB (109069293 bytes), sha256 2af6c839ef4268372e438b46690662bd14314778ea5b94938195f7cf385ae51f. Both public downloads matched the hash and a byte range on the usual link returned 206.
+- Anyone with the link can download it until 29 December 2027 at 21:37 UTC.
+
+### What changed
+
+- **New tab page.** The last two open tabs and the four sites visited most sit above the shortcuts. Private tabs show neither. Each has a switch in Settings, Look, and an update keeps the current Most visited setting.
+- **Hide items** waits for a page that is still blank after reopening the app.
+- **Release key.** Its certificate is SHA-256 f28e16bad605826d6d3d4c229897522755fb84f9629974e8aa0ea85f52cecc5c. The APK carries a signing history from the old debug key, so 0.2.19 updates to it without uninstalling. Android 8 to 12 still go by the old certificate. The steps are under Releasing in [AGENTS.md](../AGENTS.md).
+
+### What was tested
+
+All on one Android 16 emulator, with made-up data.
+
+- **The key change.** 0.2.19 updated to 0.2.20 and kept tabs, a group, history, shortcuts, saved pages, a site login and an installed add-on (Dark Reader). A build signed with only the new key then installed over it. One signed with only the old key was refused.
+- **The signed APK, through ARM translation.** It installed over the published 0.2.19 and kept its saved data. It opened the new tab page, and it loaded a test page with the ads on it blocked. The first pages waited for ad blocking to start, and one needed "Try again". 0.2.19 does the same there.
+- **The rest of the app**, in an x86_64 build of the same code: both new switches, tab groups, bar on top, the glass skin, light and dark, 20 shortcuts and private tabs.
+
+Not tested: any physical phone, the key change on Android 8 to 15, TalkBack reading the new tab page aloud, and a tablet.
+
+## Previous release, 0.2.19
 
 0.2.19 (versionCode 22) went live on the usual download link on 26 December 2026 at 17:40 UTC. It fixes Hide items. Physical phone checks are still due.
 
@@ -27,9 +50,9 @@ Not tested: any physical phone, a page loaded in the ARM64 build, and light mode
 
 ### Known issue
 
-Tapping Hide items right after reopening the app, while the page is still blank, does nothing. 0.2.18 does the same.
+Tapping Hide items right after reopening the app, while the page is still blank, does nothing. 0.2.18 does the same. Fixed in 0.2.20.
 
-## Previous release, 0.2.18
+## Earlier release, 0.2.18
 
 0.2.18 (versionCode 21) went live on the usual download link on 23 December 2026 at 19:48 UTC. It adds offline copies of saved pages. Physical phone checks are still due.
 
@@ -196,9 +219,9 @@ Memory is PSS. The link test used an existing profile, so it doesn't include uBl
 
 ### Still to check on a phone
 
-None of this has been done as of 0.2.19, and the emulator results don't cover it.
+None of this has been done as of 0.2.20, and the emulator results don't cover it.
 
-- Install 0.2.19 over the version already on the phone, with real groups and logins, then look through tabs, history and bookmarks.
+- Install 0.2.20 over the version already on the phone, with real groups and logins, then look through tabs, history and bookmarks.
 - Save a page with an offline copy, turn on aeroplane mode and open it from Saved.
 - Pin an installed site, a shortcut and the search widget on the Xiaomi, since HyperOS handles pinning its own way.
 - Fill a login and use a passkey with Bitwarden, which decides for itself whether to trust Franken.
@@ -279,5 +302,4 @@ Dropped: full-page screenshots. The user uses print and the phone's own screensh
 
 ## Parked
 
-- **Signing key.** Releases are signed with the server's debug keystore so updates install. A proper release key, and where to keep it, was put off for later. A clean switch means every installed copy has to be uninstalled once. `apksigner rotate` can avoid that on Android 9 and newer, but Android 8 would still rely on the old key, and it hasn't been tried here.
 - YouTube, Twitch and Reddit, Bitwarden on a real phone, and cold start on a phone are in the phone checks for 0.2.16 above. Cold start has only been measured on an emulator since the zygote change.

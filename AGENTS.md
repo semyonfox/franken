@@ -48,18 +48,29 @@ boat delete <id> --yes
 
 ## Releasing
 
-The phone build is re-signed on `server` with the same debug key every time, so it installs as an update. A real release key hasn't been set up yet (see `docs/HANDOFF.md`).
+The phone build is signed on `server` with the Franken release key. The key, its password and the signing history are in `~/.local/share/franken-android/signing`, which the nightly NAS backup includes. Never copy them to a boat, print the password or put any of it in git.
+
+Up to 0.2.19, releases used the server's debug key. The signing history (`franken-lineage.bin`) says the new key took over from it, so Android 13 and newer install the update over an old copy and keep its data. Android 8 to 12 still go by the old key, so sign with both every time.
 
 ```bash
 BT=~/Android/Sdk/build-tools/37.0.0
+K=~/.local/share/franken-android/signing
 $BT/zipalign -c -P 16 4 in.apk
-$BT/apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --key-pass pass:android --out franken-X-arm64.apk in.apk
-$BT/apksigner verify --print-certs franken-X-arm64.apk   # sha-256 d5e997bd48229294237504180030abb74257863b65db6a1b1b9cc1b6b08b6d85
+$BT/apksigner sign --v4-signing-enabled false \
+  --ks ~/.android/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey \
+  --next-signer --ks $K/franken-release.p12 --ks-pass file:$K/signing-password --ks-key-alias franken \
+  --lineage $K/franken-lineage.bin --out franken-X-arm64.apk in.apk
+$BT/apksigner verify --print-certs franken-X-arm64.apk
 ```
+
+The certificates it prints should be:
+
+- Release key, Android 13 and newer: SHA-256 `f28e16bad605826d6d3d4c229897522755fb84f9629974e8aa0ea85f52cecc5c`
+- Old debug key, Android 8 to 12: SHA-256 `d5e997bd48229294237504180030abb74257863b65db6a1b1b9cc1b6b08b6d85`
 
 - Bump `versionCode` and `versionName` in `android/app/build.gradle.kts` first.
 - Before publishing, check `aapt2 dump badging` and that `baseline.prof` is in the APK.
-- Publish to the same share so the link stays the same: `python3 ~/server-stacks/fileshare/publish-file.py --expires-days 7 --replace-share share-HaerLCggWGkceLR7XC-UNy-K FILE`. Then check the download's sha256 and that `Range: bytes=0-0` returns 206. Link: https://fileshare.semyon.ie/app.apk.php?share=share-HaerLCggWGkceLR7XC-UNy-K
+- Publish to the same share so the link stays the same: `python3 ~/server-stacks/fileshare/publish-file.py --expires-days 365 --replace-share share-HaerLCggWGkceLR7XC-UNy-K FILE`. Then check the download's sha256 and that `Range: bytes=0-0` returns 206. Link: https://fileshare.semyon.ie/app.apk.php?share=share-HaerLCggWGkceLR7XC-UNy-K
 - The running summary is the Seol page `skboGS--K5qVfpoR64TK4Q`. Its source is `~/.local/share/franken-bench/summary.md`. Update it with `seol replace skboGS--K5qVfpoR64TK4Q summary.md` after each release.
 
 ## GeckoView facts learned the hard way
