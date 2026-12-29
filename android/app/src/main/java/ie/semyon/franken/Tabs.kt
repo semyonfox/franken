@@ -715,7 +715,7 @@ fun TabOptionsSheet(b: Browser, page: Int, onSelect: () -> Unit, dismiss: () -> 
         GroupsSheet(b, private, dismiss)
         return
     }
-    ModalBottomSheet(onDismissRequest = dismiss) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             SheetRow("Select tabs") { onSelect() }
             SheetRow("Manage tab groups") { groups = true }

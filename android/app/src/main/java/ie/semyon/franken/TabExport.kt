@@ -17,6 +17,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -259,7 +260,7 @@ fun TabToolsSheet(b: Browser, dismiss: () -> Unit, private: Boolean = false) {
     val gone = closed
     val kind = if (private) "private " else ""
 
-    ModalBottomSheet(onDismissRequest = dismiss) {
+    ModalBottomSheet(onDismissRequest = dismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.semantics { paneTitle = "Tab tools" }.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(
                 "Tab tools",

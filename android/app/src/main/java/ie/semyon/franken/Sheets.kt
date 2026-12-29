@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.text.format.DateFormat
+import android.view.MotionEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,6 +48,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -112,8 +114,9 @@ fun SiteSheet(b: Browser, ui: Ui) {
     val tab = b.active ?: return
     val host = tab.host
     val s = b.store.settings
-    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }) {
-        Column(Modifier.pane("Site settings for $host").verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    // at its full height this fills the screen, so it stays short to keep the ad block switch in reach and scrolls inside
+    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.pane("Site settings for $host").heightIn(max = 480.dp).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Row(
                 Modifier.padding(horizontal = 24.dp).semantics(mergeDescendants = true) { heading() },
                 verticalAlignment = Alignment.CenterVertically,
@@ -242,7 +245,7 @@ fun AddToSheet(b: Browser, ui: Ui) {
         QrDialog(tab.url) { ui.overlay = Overlay.NONE }
         return
     }
-    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }) {
+    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.pane("Add page to").verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text("Add page to", Modifier.padding(start = 24.dp, bottom = 8.dp).asHeading(), style = MaterialTheme.typography.titleMedium)
             SheetRow("Saved") {
@@ -284,7 +287,7 @@ fun AddToSheet(b: Browser, ui: Ui) {
 @Composable
 fun HistorySheet(b: Browser, ui: Ui) {
     val tab = b.active ?: return
-    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }) {
+    ModalBottomSheet(onDismissRequest = { ui.overlay = Overlay.NONE }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         LazyColumn(Modifier.pane("Tab history").heightIn(max = 480.dp).padding(bottom = 16.dp)) {
             itemsIndexed(tab.history.reversed()) { ri, (title, url) ->
                 val index = tab.history.lastIndex - ri
@@ -313,11 +316,20 @@ fun HistorySheet(b: Browser, ui: Ui) {
 @Composable
 fun ExtensionPopup(b: Browser) {
     val session = b.extensions.popup ?: return
-    ModalBottomSheet(onDismissRequest = b.extensions::closePopup) {
+    ModalBottomSheet(onDismissRequest = b.extensions::closePopup, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         // another extension's popup can take this one's place, and a view keeps the session it was made with
         key(session) {
             AndroidView(
-                factory = { GeckoView(it).apply { setSession(session) } },
+                factory = {
+                    GeckoView(it).apply {
+                        setSession(session)
+                        // a drag that starts on the page scrolls the page. only the bar above it moves the sheet
+                        setOnTouchListener { view, event ->
+                            if (event.actionMasked == MotionEvent.ACTION_DOWN) view.parent.requestDisallowInterceptTouchEvent(true)
+                            false
+                        }
+                    }
+                },
                 modifier = Modifier.pane("Extension").fillMaxWidth().height(460.dp),
                 onRelease = { it.releaseSession() },
             )
@@ -923,7 +935,7 @@ fun ContextMenuSheet(b: Browser, a: ContextAsk) {
     val src = e.srcUri
     // a sheet that's sliding away mustn't take a newer one with it
     fun close() { if (b.contextAsk === a) b.contextAsk = null }
-    ModalBottomSheet(onDismissRequest = ::close) {
+    ModalBottomSheet(onDismissRequest = ::close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.pane(if (link != null) "Link options" else "Image options").verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             Text(
                 // an embedded image's address is the whole image, megabytes long

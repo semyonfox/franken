@@ -169,6 +169,17 @@ internal fun ColumnScope.PdfTools(work: FileWork) {
         drafts.remove(source)
         panel = null
     }
+    fun unapplied(source: PdfSource): Boolean {
+        val draft = drafts[source] ?: return false
+        return source.fields.indices.any { draft[it] != source.fields[it].value }
+    }
+    // swiping the sheet away must not fill the form, and must not lose what was typed either
+    fun closeForm(source: PdfSource) {
+        if (!unapplied(source)) return cancelForm(source)
+        // so leaving the PDF asks first
+        work.changed = true
+        panel = null
+    }
     fun applyForm(source: PdfSource) {
         if (work.busy.isNotEmpty()) return
         val answers = drafts[source]?.toList()
@@ -221,7 +232,9 @@ internal fun ColumnScope.PdfTools(work: FileWork) {
         TextButton(onClick = { panel = PdfPanel.PAGES }) { Text("Arrange") }
     }
     // the toolbar's Save copy is the one save button, this only says what happened
-    if (notice.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)
+    if (panel != PdfPanel.FORM && sources.any(::unapplied)) {
+        FileHint("Your form answers aren’t filled in yet. Open Fill form to carry on.", Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+    } else if (notice.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp)
         .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Outlined.CheckCircle, null, Modifier.size(18.dp), tint = c.primary)
         Text(notice, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
@@ -279,7 +292,8 @@ internal fun ColumnScope.PdfTools(work: FileWork) {
             if (source != null && draft != null) {
                 // mirrors writePdf: only a whole, unsigned single PDF keeps its untouched fields fillable
                 val whole = !merged && pages.size == source.count && !source.signed
-                FormSheet(source, if (merged) nameOf(source) else null, whole, draft, { applyForm(source) }) { cancelForm(source) }
+                FormSheet(source, if (merged) nameOf(source) else null, whole, draft,
+                    { applyForm(source) }, { cancelForm(source) }) { closeForm(source) }
             }
         }
         PdfPanel.PAGES -> PagesSheet(work, pages, sources, page, { opened.indexOf(it) }, ::nameOf, { selected = it },
@@ -321,7 +335,10 @@ private val FormEntry.title get() =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun FormSheet(source: PdfSource, name: String?, whole: Boolean, draft: SnapshotStateList<String>, apply: () -> Unit, cancel: () -> Unit) {
+private fun FormSheet(
+    source: PdfSource, name: String?, whole: Boolean, draft: SnapshotStateList<String>,
+    apply: () -> Unit, cancel: () -> Unit, close: () -> Unit,
+) {
     val fields = source.fields
     val c = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
@@ -330,9 +347,9 @@ private fun FormSheet(source: PdfSource, name: String?, whole: Boolean, draft: S
     val shown = fields.indices.filter { query.isEmpty() || fields[it].title.contains(query, ignoreCase = true) }
     val changes = fields.indices.count { draft[it] != fields[it].value }
     val lastText = shown.lastOrNull { !fields[it].check && fields[it].options.isEmpty() }
-    // leaving the sheet any other way than Cancel applies the answers. the default sheet insets include the keyboard,
-    // so the scrolling field list shrinks above it while the Apply header stays on screen
-    ModalBottomSheet(onDismissRequest = apply, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    // only Apply fills the form. the default sheet insets include the keyboard, so the scrolling field list
+    // shrinks above it while the Apply header stays on screen
+    ModalBottomSheet(onDismissRequest = close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = c.surface) {
         Column(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
