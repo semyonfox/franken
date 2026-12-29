@@ -7,13 +7,15 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,20 +25,21 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -80,7 +83,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.toOffset
+import androidx.compose.ui.zIndex
 import kotlinx.coroutines.launch
+
+private const val RECENT_TABS = 2
 
 @Composable
 fun NewTabPage(b: Browser, ui: Ui, bottomPad: Dp) {
@@ -91,51 +97,191 @@ fun NewTabPage(b: Browser, ui: Ui, bottomPad: Dp) {
     // opacity and a small scale only, and skipped when the system turns animations off
     val appear = remember(tab.id) { Animatable(if (b.activity.reduceMotion) 1f else 0f) }
     LaunchedEffect(tab.id) { appear.animateTo(1f, tween(220, easing = LinearOutSlowInEasing)) }
-    Column(
+    BoxWithConstraints(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .graphicsLayer { alpha = appear.value; val k = 0.96f + 0.04f * appear.value; scaleX = k; scaleY = k }
-            .padding(bottom = bottomPad + 8.dp),
-        verticalArrangement = Arrangement.Bottom,
+            .padding(bottom = bottomPad),
     ) {
-        Spacer(Modifier.weight(1f))
-        if (tab.private) {
-            // no weight, so on a short screen the grid gives way and this stays readable
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(40.dp), tint = PrivateTint)
-                Spacer(Modifier.height(12.dp))
-                Text("Private tab", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "No history, cookies or site data are kept after you close it.",
-                    Modifier.padding(horizontal = 40.dp, vertical = 6.dp),
-                    textAlign = TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.weight(1f))
+        val wide = maxWidth >= 600.dp
+        val short = maxHeight < 480.dp
+        // fewer, wider tiles at large text sizes, so names keep more than a few letters
+        val columns = (if (LocalDensity.current.fontScale >= 1.5f) 3 else 4) * (if (wide) 2 else 1)
+        // a private tab says nothing about normal ones, on the page or in what it offers
+        val top by remember(tab) {
+            derivedStateOf { if (tab.private || !store.settings.mostVisited) emptyList<Link>() else store.mostVisited(8) }
         }
-        if (store.settings.mostVisited && !tab.private) {
-            val top by remember {
-                derivedStateOf {
-                    store.history.groupBy { hostOf(it.url) }.filterKeys { it.isNotBlank() }
-                        .entries.sortedByDescending { it.value.size }.take(8).map { it.value.first() }
+        val recent by remember(tab) {
+            derivedStateOf {
+                if (tab.private || !store.settings.recentTabs) emptyList<Tab>()
+                else b.switchable(tab).sortedByDescending { it.lastUsed }.take(RECENT_TABS)
+            }
+        }
+        // everything sits at the thumb end. what doesn't fit scrolls, starting from that end
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true)
+                .heightIn(min = maxHeight).padding(top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.Bottom,
+        ) {
+            if (tab.private) {
+                Spacer(Modifier.weight(1f))
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Outlined.VisibilityOff, null, Modifier.size(40.dp), tint = PrivateTint)
+                    Spacer(Modifier.height(12.dp))
+                    Text("Private tab", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "No history, cookies or site data are kept after you close it.",
+                        Modifier.padding(horizontal = 40.dp, vertical = 6.dp),
+                        textAlign = TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                Spacer(Modifier.weight(1f))
+            }
+            if (recent.isNotEmpty()) {
+                SectionTitle("Open tabs")
+                RecentTabs(b, tab, recent, wide)
             }
             if (top.isNotEmpty()) {
-                Text("Most visited", Modifier.padding(start = 20.dp, bottom = 4.dp).semantics { heading() }, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(top) { l ->
-                        Surface(
-                            onClick = { b.load(tab, l.url) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) { Text(hostOf(l.url), Modifier.padding(horizontal = 12.dp, vertical = 8.dp), fontSize = 13.sp) }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
+                SectionTitle("Most visited")
+                MostVisited(b, tab, top.take(columns), columns)
+            }
+            if (store.shortcuts.isEmpty()) {
+                FirstShortcut(expectMore = !tab.private && store.settings.mostVisited && top.isEmpty()) { ui.addShortcut = true }
+            } else {
+                if (!tab.private) SectionTitle("Shortcuts")
+                ShortcutGrid(b, ui, tab, columns, maxRows = if (!short) 3 else if (tab.private) 1 else 2) { editing = it }
             }
         }
-        ShortcutGrid(b, ui, tab) { editing = it }
     }
     editing?.let { i -> ShortcutEditDialog(b, i) { editing = null } }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text, Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp).semantics { heading() },
+        fontSize = 13.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+// where a page belongs, without the scheme or www. plain string work, since it runs over the whole history
+private fun siteKey(url: String) = url.substringAfter("://").substringBefore('/').substringBefore('?').removePrefix("www.").lowercase()
+
+// sites rather than pages, each opening at its front page. history keeps an address once however often it's opened, so
+// a site counts for its pages, and a page counts less the longer ago it was. search engines and shortcuts are left out
+private fun Store.mostVisited(count: Int): List<Link> {
+    val now = System.currentTimeMillis()
+    // every engine, as an earlier choice or its ai-free address is still in history. the address bar covers them
+    val skip = Engine.entries.flatMapTo(hashSetOf(siteKey(searchUrl("")))) { e -> listOf(true, false).map { siteKey(e.url(it)) } }
+    shortcuts.mapTo(skip) { siteKey(it.url) }
+    val sites = LinkedHashMap<String, Pair<String, Double>>()
+    for (l in history) {
+        if (!l.url.startsWith("http")) continue
+        val key = siteKey(l.url)
+        if (key.isEmpty() || key in skip) continue
+        val weeks = (now - l.time).coerceAtLeast(0) / (7 * 86_400_000.0)
+        val seen = sites[key]
+        // the newest page comes first and says whether the site is http or https
+        sites[key] = (seen?.first ?: l.url) to (seen?.second ?: 0.0) + 1 / (1 + weeks)
+    }
+    return sites.entries.sortedByDescending { it.value.second }.take(count).map { (_, site) ->
+        val (scheme, rest) = site.first.split("://", limit = 2)
+        val home = "$scheme://${rest.substringBefore('/').substringBefore('?')}/"
+        Link(home, shortcutName(home))
+    }
+}
+
+@Composable
+private fun RecentTabs(b: Browser, from: Tab, tabs: List<Tab>, wide: Boolean) {
+    // the tab may have closed or changed group since the row was drawn
+    val row: @Composable (Tab, Modifier) -> Unit = { t, m -> RecentTab(t, m) { if (b.active === from && t in b.switchable(from)) b.select(t) } }
+    if (wide) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { tabs.forEach { row(it, Modifier.weight(1f)) } }
+    else Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { tabs.forEach { row(it, Modifier.fillMaxWidth()) } }
+}
+
+@Composable
+private fun RecentTab(t: Tab, modifier: Modifier, open: () -> Unit) {
+    val name = t.title.ifBlank { t.host }
+    Row(
+        modifier.clip(TILE).clickable(onClickLabel = "switch to this tab", role = Role.Button, onClick = open)
+            .clearAndSetSemantics { contentDescription = "$name, ${t.host}" }
+            .heightIn(min = 56.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Monogram(shortcutName(t.url), t.host, 36.dp)
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(t.host, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MostVisited(b: Browser, tab: Tab, sites: List<Link>, columns: Int) {
+    val store = b.store
+    var menu by remember { mutableStateOf<String?>(null) }
+    fun add(l: Link) {
+        store.shortcuts += l
+        store.save()
+    }
+    fun forget(l: Link) {
+        store.history.removeAll { siteKey(it.url) == siteKey(l.url) }
+        store.save()
+        b.message = "Removed ${hostOf(l.url)} from history"
+    }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        sites.forEach { l ->
+            Box(Modifier.weight(1f)) {
+                ShortcutTile(
+                    l,
+                    Modifier.fillMaxWidth().padding(6.dp).clip(TILE)
+                        .combinedClickable(role = Role.Button, onLongClickLabel = "show options", onLongClick = { menu = l.url }) { b.load(tab, l.url) }
+                        .padding(vertical = 6.dp),
+                )
+                DropdownMenu(menu == l.url, { menu = null }) {
+                    DropdownMenuItem({ Text("Add to shortcuts") }, { menu = null; add(l) })
+                    DropdownMenuItem({ Text("Remove site from history") }, { menu = null; forget(l) })
+                    DropdownMenuItem({ Text("Hide most visited") }, {
+                        menu = null
+                        store.settings.mostVisited = false
+                        store.save()
+                        b.message = "Hidden. Turn it back on in Settings, Look"
+                    })
+                }
+            }
+        }
+        // fewer sites than places keeps the tiles lined up with the shortcuts below
+        repeat(columns - sites.size) { Spacer(Modifier.weight(1f)) }
+    }
+}
+
+// in place of an empty grid, whose lone plus said nothing about what goes here
+@Composable
+private fun FirstShortcut(expectMore: Boolean, add: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp).clip(TILE)
+            .clickable(role = Role.Button, onClick = add).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AddIcon()
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text("Add a shortcut")
+            Text(
+                if (expectMore) "Sites you visit most will show up here too." else "It opens with one tap from any new tab.",
+                fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddIcon() {
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        Modifier.size(52.dp).clip(shape).border(1.5.dp, MaterialTheme.colorScheme.outline, shape),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Outlined.Add, null) }
 }
 
 // a shortcut picked up from the grid. pos is its top left corner in the grid, at is the place it would drop into
@@ -157,7 +303,7 @@ private val TILE = RoundedCornerShape(14.dp)
 // tap opens, hold and drag reorders, hold and let go edits. the saved order only changes on the drop, so a cancelled
 // drag has nothing to undo
 @Composable
-private fun ShortcutGrid(b: Browser, ui: Ui, tab: Tab, edit: (Int) -> Unit) {
+private fun ShortcutGrid(b: Browser, ui: Ui, tab: Tab, columns: Int, maxRows: Int, edit: (Int) -> Unit) {
     val shortcuts = b.store.shortcuts
     val c = MaterialTheme.colorScheme
     val density = LocalDensity.current
@@ -227,7 +373,8 @@ private fun ShortcutGrid(b: Browser, ui: Ui, tab: Tab, edit: (Int) -> Unit) {
 
     // the drag is read here rather than on a tile, which the grid can drop while it scrolls
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp).pointerInput(tab.id) {
+        // over the rest of the page, so a tile dragged past the top stays in sight
+        Modifier.zIndex(1f).fillMaxWidth().padding(horizontal = 12.dp).pointerInput(tab.id) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 val press = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
@@ -265,11 +412,11 @@ private fun ShortcutGrid(b: Browser, ui: Ui, tab: Tab, edit: (Int) -> Unit) {
         },
     ) {
         val tiles = held?.let { h -> shortcuts.toMutableList().apply { moveTo(h.link.url, h.at) } } ?: shortcuts
-        // unlimited tiles, the grid scrolls once it passes three rows. each is an icon, five 6dp gaps and a label, which
-        // grows with the font size. rounded piece by piece like the layout does, so the third row isn't cut short
+        // unlimited tiles, the grid scrolls once it passes maxRows. each is an icon, five 6dp gaps and a label, which
+        // grows with the font size. rounded piece by piece like the layout does, so the last row isn't cut short
         val label = rememberTextMeasurer().measure("Add", MaterialTheme.typography.bodySmall).size.height
-        val rows = with(density) { ((52.dp.roundToPx() + 6.dp.roundToPx() * 5 + label) * 3).toDp() }
-        LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.fillMaxWidth().heightIn(max = rows), state = grid) {
+        val rows = with(density) { ((52.dp.roundToPx() + 6.dp.roundToPx() * 5 + label) * maxRows).toDp() }
+        LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.fillMaxWidth().heightIn(max = rows), state = grid) {
             itemsIndexed(tiles, key = { _, l -> l.url }) { i, l ->
                 fun move(to: Int): Boolean {
                     shortcuts.moveTo(l.url, to)
@@ -301,10 +448,7 @@ private fun ShortcutGrid(b: Browser, ui: Ui, tab: Tab, edit: (Int) -> Unit) {
                     Modifier.padding(6.dp).clip(TILE).clickable(role = Role.Button) { ui.addShortcut = true }.padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Box(
-                        Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).border(1.5.dp, c.outline, RoundedCornerShape(16.dp)),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Outlined.Add, null) }
+                    AddIcon()
                     Spacer(Modifier.height(6.dp))
                     Text("Add", Modifier.semantics { contentDescription = "Add shortcut" }, style = MaterialTheme.typography.bodySmall)
                 }

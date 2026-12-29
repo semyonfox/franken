@@ -17,7 +17,9 @@ What still needs checking on a real phone is in [HANDOFF.md](HANDOFF.md).
 ## New tab and search
 
 - Shortcut tiles sit in the thumb zone. There's no limit, you drag them to reorder, and a fresh install has none. *(Edge, Ecosia, Quetta)*
-- An optional row of most visited sites, built from history on the phone and off by default.
+- A new tab starts with the address bar, then your shortcuts, the sites you visit most and the last two tabs you used. The page makes no network requests.
+- Most visited sites come from history on the phone. Hold one to add it to your shortcuts, remove it from history or hide the row. On for new installs, and an update keeps your setting.
+- Open tabs come from the same group, and a private tab shows neither list. Both have a switch in Settings → Look.
 - You choose a search engine on first run, with nothing preselected. You can add your own.
 - Keywords search one site directly, like `yt lofi` or `w galway`.
 - AI answers are off for DuckDuckGo, Brave Search and Google unless you turn them on.

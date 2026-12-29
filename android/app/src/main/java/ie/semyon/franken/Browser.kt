@@ -197,6 +197,10 @@ class Browser(
     // an app's custom tab belongs to that app, so it stays out of the switcher and the tab count
     fun tabsIn(private: Boolean) = store.tabs.filter { it.private == private && !it.custom }
 
+    // tabs offered in place of loading a page again. private tabs only see private ones, and a group only its own,
+    // since the same site in another container is another login
+    fun switchable(from: Tab) = tabsIn(from.private).filter { it !== from && !it.isBlank && it.group == from.group }
+
     // "open in franken" from a custom tab: it becomes an ordinary tab and back no longer returns to the app
     fun adopt(tab: Tab) {
         tab.custom = false
