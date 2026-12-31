@@ -11,7 +11,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
-import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -261,7 +260,6 @@ class Browser(
         applyTextScale()
         if (!tab.isBlank) {
             val s = ensureSession(tab)
-            if (refused(tab)) resume(tab, s)
             s.setActive(true)
         }
         tab.session?.let { runtime.webExtensionController.setTabActive(it, true) }
@@ -447,7 +445,7 @@ class Browser(
         tab.savedState = null
         tab.liveState = null
         val s = ensureSession(tab, restore = false)
-        navigate(tab, s, url) { s.loadUri(url) }
+        navigate(tab, s, url)
         if (active === tab) s.setActive(true)
         store.save()
     }
@@ -481,12 +479,12 @@ class Browser(
         }
         if (state != null) {
             // gecko never asks onLoadRequest about history
-            hold(tab, s, byApp = true) { ok ->
-                if (!ok) return@hold
+            hold(tab, s, byApp = true) {
+                if (it == GateDecision.CANCEL) return@hold
                 s.restoreState(state)
                 navOf(s).restoring = true
             }
-        } else if (!tab.isBlank) navigate(tab, s, url) { s.loadUri(url) }
+        } else if (!tab.isBlank) navigate(tab, s, url)
     }
 
     // ---- waiting for the blocker ----------------------------------------------
@@ -497,53 +495,43 @@ class Browser(
     // nothing to show yet, not even gecko's error page
     fun bare(tab: Tab) = tab.session?.let { navOf(it).bare } == true
 
-    // the blocker didn't start and the tab has nothing to show. reload, or opening the tab again, tries once more
-    fun refused(tab: Tab) = tab.session?.let { navOf(it).held }?.refused == true
+    internal fun refused(tab: Tab) = tab.session?.let { navOf(it).held }?.takeIf { it.refused }
 
-    // answers true once the blocker filters, straight away when it already does. false if it failed, or if the tab went
-    // somewhere else or lost this session while it waited
-    internal fun hold(tab: Tab, session: GeckoSession, byApp: Boolean, done: (Boolean) -> Unit) {
-        val nav = navOf(session)
-        val h = Held(byApp)
-        fun current() = tab.session === session && nav.held === h
-        val open = blocker.gate {
-            h.refused = true
-            if (current()) refuse(tab, session)
-        }
-        if (!blocker.holding && !h.refused) {
-            nav.held = null
-            return done(true)
-        }
-        nav.held = h
-        if (nav.shown == null) nav.bare = true
-        open.accept { v ->
-            val ok = v == AllowOrDeny.ALLOW && current()
-            if (ok) nav.held = null
-            done(ok)
-        }
+    // back dismisses the choice if there's still a page behind it
+    fun dismissRefusal(tab: Tab): Boolean {
+        val s = tab.session ?: return false
+        val nav = navOf(s)
+        if (nav.shown == null || nav.held?.refused != true) return false
+        nav.gate.cancel()
+        stay(tab, s)
+        return true
     }
 
-    // for franken's own loads. these wait here and not in onLoadRequest, where a yes takes another turn of the main
-    // thread to reach gecko and a newer load could get there first
-    private fun navigate(tab: Tab, s: GeckoSession, url: String, go: () -> Unit) {
-        if (isHttp(url)) return hold(tab, s, byApp = true) { if (it) go() }
-        navOf(s).run { held = null; bare = false }
-        go()
+    internal fun hold(tab: Tab, session: GeckoSession, byApp: Boolean, done: (GateDecision) -> Unit) {
+        val nav = navOf(session)
+        nav.gate.hold(blocker, byApp, failed = {
+            tab.loading = false
+            if (active === tab) refresher.isRefreshing = false
+        }) { done(if (tab.session === session) it else GateDecision.CANCEL) }
+        if (nav.empty) nav.bare = true
     }
 
-    private fun refuse(tab: Tab, session: GeckoSession) {
-        val nav = navOf(session)
-        tab.loading = false
-        if (nav.shown != null) {
-            nav.held = null
-            stay(tab, session)
+    // franken's own loads wait here so a newer load can't race them through onLoadRequest
+    private fun navigate(tab: Tab, s: GeckoSession, url: String, reload: Boolean = false) {
+        fun go() = if (reload) s.reload() else s.loadUri(url)
+        if (!isHttp(url)) {
+            navOf(s).run { gate.cancel(); bare = false }
+            return go()
         }
-        if (active !== tab) return
-        refresher.isRefreshing = false
-        // an empty page has its own try again screen
-        if (nav.shown == null) return
-        // the activity can have been recreated since, so not this browser's own message
-        (activity.application as FrankenApp).pushMessage("Ad blocking didn't start, so the page wasn't opened. Try again.")
+        hold(tab, s, byApp = true) { decision ->
+            // loadUri would ask a second time for the very same page. a reload skips that callback already
+            when {
+                decision == GateDecision.CANCEL -> return@hold
+                decision == GateDecision.OPEN_ONCE && !reload ->
+                    s.load(GeckoSession.Loader().uri(url).flags(GeckoSession.LOAD_FLAGS_BYPASS_LOAD_URI_DELEGATE))
+                else -> go()
+            }
+        }
     }
 
     // a load that never left the phone leaves the page on screen, so the address and history are that page's again
@@ -565,7 +553,7 @@ class Browser(
         // the history is still waiting too
         if (nav.empty) return
         if (nav.held != null) stay(tab, s)
-        hold(tab, s, byApp = true) { if (it) go(s) }
+        hold(tab, s, byApp = true) { if (it != GateDecision.CANCEL) go(s) }
     }
 
     internal fun makeSession(tab: Tab): GeckoSession {
@@ -766,8 +754,8 @@ class Browser(
             s == null -> if (!tab.isBlank) ensureSession(tab).setActive(active === tab)
             // it opens by itself, and the page behind it isn't what was asked for
             waiting(tab) -> if (active === tab) refresher.isRefreshing = false
-            refused(tab) -> resume(tab, s)
-            else -> navigate(tab, s, tab.url) { s.reload() }
+            refused(tab) != null -> navOf(s).held?.retry()
+            else -> navigate(tab, s, tab.url, reload = true)
         }
     }
 

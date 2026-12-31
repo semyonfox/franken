@@ -6,16 +6,53 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.webkit.URLUtil
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.GeckoWebExecutor
 import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.WebRequest
 import org.mozilla.geckoview.WebResponse
 
 // what the browser and an installed site's window both need from gecko, so the two can't drift apart
+
+// one per session. a late answer or tap must never open the page a newer request replaced
+internal class PageGate {
+    var held by mutableStateOf<Blocker.Waiter?>(null)
+        private set
+
+    // a refresh or redirect from the previous page mustn't replace the user's choice
+    fun ignore(request: GeckoSession.NavigationDelegate.LoadRequest) =
+        held?.let { it.byApp || it.refused } == true && !request.isDirectNavigation && !request.hasUserGesture
+
+    fun hold(blocker: Blocker, byApp: Boolean, failed: () -> Unit = {}, done: (GateDecision) -> Unit) {
+        cancel()
+        val request = blocker.gate(byApp, failed) ?: return done(GateDecision.READY)
+        held = request
+        request.result.accept { answer ->
+            if (held !== request) return@accept done(GateDecision.CANCEL)
+            held = null
+            done(answer ?: GateDecision.CANCEL)
+        }
+    }
+
+    fun cancel() {
+        held?.cancel()
+        held = null
+    }
+}
+
+// detach the page behind the choice from the keyboard and talkback without closing its session
+internal fun GeckoView.showPage(next: GeckoSession?) {
+    if (session === next) return
+    if (session != null) releaseSession()
+    if (next != null) setSession(next)
+}
 
 // everything here applies to the whole runtime, whichever of the two opened first
 fun GeckoRuntimeSettings.follow(s: Settings) {

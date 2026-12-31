@@ -456,10 +456,7 @@ private class SitePage(val session: GeckoSession, url: String) {
     var state: GeckoSession.SessionState? = null
     // showed a real address at least once. until then url and state are what it's meant to open
     var started by mutableStateOf(false)
-    // the blocker wasn't ready in time, so nothing was opened
-    var refused by mutableStateOf(false)
-    // counts what was asked for, so only the latest opens after a wait
-    var asks = 0
+    val gate = PageGate()
     var lastGesture = 0L
 }
 
@@ -567,7 +564,7 @@ class SiteActivity : ComponentActivity(), PermissionHost {
         dismissQuestions()
         MediaService.stop(applicationContext, mediaOwner)
         view.releaseSession()
-        pages.forEach { it.session.close() }
+        pages.forEach { it.gate.cancel(); it.session.close() }
         val copies = uploads
         thread { copies.deleteRecursively() }
     }
@@ -607,45 +604,24 @@ class SiteActivity : ComponentActivity(), PermissionHost {
         if (at < pages.size) pages[at] = page else pages.add(page)
         page.state = history
         page.session.open(runtime)
-        load(page)
-    }
-
-    // a page's first load, and again when a tap retries it. loadUri waits at the gate in onLoadRequest
-    private fun load(page: SitePage) {
-        val history = page.state ?: return page.session.loadUri(page.url)
-        gated(page) { page.session.restoreState(history) }
+        if (history == null) page.session.loadUri(page.url)
+        else gated(page) { page.session.restoreState(history) }
     }
 
     // gecko doesn't ask onLoadRequest about history or a reload
     private fun gated(page: SitePage, go: () -> Unit) {
-        val open = gate(page)
-        if (blocker.holding) open.accept { if (it == AllowOrDeny.ALLOW) go() } else go()
+        page.gate.hold(blocker, byApp = true) { if (it != GateDecision.CANCEL && page.session.isOpen) go() }
     }
 
     private fun goBack(page: SitePage) = gated(page) { page.session.goBack() }
 
-    private fun reload(page: SitePage) = when {
-        page.gone -> revive()
-        page.refused -> load(page)
-        // nothing to reload yet, and it would take the place of the load that's waiting. a popup starts out blank too
-        !page.started || page.url == "about:blank" -> {}
-        else -> gated(page) { page.session.reload() }
-    }
-
-    // holds a page until ads are blocked. a refused one only tries again from a tap
-    private fun gate(page: SitePage): GeckoResult<AllowOrDeny> {
-        page.refused = false
-        val ask = ++page.asks
-        fun current() = page.session.isOpen && page.asks == ask
-        val open = blocker.gate {
-            when {
-                !current() -> {}
-                page === pages.firstOrNull() && !page.started -> page.refused = true
-                // what's on screen stays there
-                visible(page.session) -> toast("Ad blocking didn’t start, so the page wasn’t opened. Try again.")
-            }
+    private fun reload(page: SitePage) {
+        val held = page.gate.held
+        when {
+            page.gone -> revive()
+            held != null -> held.retry()
+            page.started && page.url != "about:blank" -> gated(page) { page.session.reload() }
         }
-        return if (blocker.holding) open.map { if (current()) it else AllowOrDeny.DENY } else open
     }
 
     private fun revive() {
@@ -659,6 +635,7 @@ class SiteActivity : ComponentActivity(), PermissionHost {
         if (!pages.remove(page)) return
         stopMedia(page.session)
         dismissQuestions(page.session)
+        page.gate.cancel()
         page.session.close()
         if (pages.last().gone) revive()
         else pages.last().session.setActive(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
@@ -670,6 +647,7 @@ class SiteActivity : ComponentActivity(), PermissionHost {
         stopMedia(page.session)
         if (page !== pages.first()) return closePage(page)
         dismissQuestions(page.session)
+        page.gate.cancel()
         page.gone = true
         page.fullscreen = false
         if (!crashed && page === pages.last() && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) revive()
@@ -691,6 +669,7 @@ class SiteActivity : ComponentActivity(), PermissionHost {
         val page = pages.lastOrNull() ?: return finishAndRemoveTask()
         when {
             page.fullscreen -> page.session.exitFullScreen()
+            page.started && page.gate.held?.refused == true -> page.gate.cancel()
             page.canBack && !page.gone -> goBack(page)
             page !== pages.first() -> closePage(page)
             // like any other app, back at the start leaves it as it is
@@ -729,6 +708,7 @@ class SiteActivity : ComponentActivity(), PermissionHost {
                 if (now == "about:blank" && !page.started && page === pages.firstOrNull()) return
                 // gecko never takes a question back, so the last site's would stay up over this one
                 if (page.started && originOf(page.url) != originOf(now)) dismissQuestions(session)
+                if (page.gate.held?.refused == true) page.gate.cancel()
                 page.started = true
                 page.url = now
             }
@@ -743,7 +723,13 @@ class SiteActivity : ComponentActivity(), PermissionHost {
                 val scheme = uri.substringBefore(':').lowercase()
                 // gecko stops everything else until a new window is answered, so that isn't held. its own session asks again
                 if (scheme == "http" || scheme == "https") {
-                    return if (request.target == NavigationDelegate.TARGET_WINDOW_NEW) GeckoResult.allow() else gate(page)
+                    if (request.target == NavigationDelegate.TARGET_WINDOW_NEW) return GeckoResult.allow()
+                    if (page.gate.ignore(request)) return GeckoResult.deny()
+                    val answer = GeckoResult<AllowOrDeny>()
+                    page.gate.hold(blocker, request.isDirectNavigation) {
+                        answer.complete(if (it != GateDecision.CANCEL && session.isOpen) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
+                    }
+                    return answer
                 }
                 if (scheme in setOf("about", "data", "blob", "javascript")) return GeckoResult.allow()
                 // another app opens from a tap or a redirect soon after one, like a bank's approval step
@@ -885,21 +871,16 @@ class SiteActivity : ComponentActivity(), PermissionHost {
             Column(sides.weight(1f).padding(bottom = bottom)) {
                 if (bar) SiteBar(app, page, outside)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val held = page.gate.held
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { view },
-                        update = { v ->
-                            if (v.session !== page.session) {
-                                if (v.session != null) v.releaseSession()
-                                v.setSession(page.session)
-                            }
-                        },
+                        update = { it.showPage(page.session.takeUnless { held?.refused == true }) },
                     )
                     when {
                         page.gone -> Stopped("This page stopped working", "Reload", ::revive)
-                        page.started -> {}
-                        page.refused -> Stopped("Ad blocking didn’t start, so the page wasn’t opened", "Try again") { load(page) }
-                        blocker.holding && page === pages.first() -> Surface(
+                        held?.refused == true -> BlockerFailed(held)
+                        held != null && !page.started -> Surface(
                             Modifier.align(Alignment.BottomCenter).padding(24.dp), shape = MaterialTheme.shapes.large, tonalElevation = 2.dp,
                         ) {
                             Text("Getting ad blocking ready", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp)

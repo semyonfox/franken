@@ -249,13 +249,12 @@ internal class TabDelegates(private val b: Browser, private val tab: Tab, privat
     // gecko keeps the request and carries on with it, since loading just the URL again loses POST bodies.
     // it may already have chosen the user agent
     private fun holdRequest(session: GeckoSession, request: NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny> {
-        // a page's own redirect or refresh doesn't replace what the user picked while that waits
-        val picked = nav.held?.let { it.byApp && !it.refused } == true
-        if (picked && !request.isDirectNavigation && !request.hasUserGesture) return GeckoResult.deny()
+        if (stale() || nav.gate.ignore(request)) return GeckoResult.deny()
         val host = hostOf(request.uri)
         val elsewhere = host.isNotBlank() && host != tab.host
         val r = GeckoResult<AllowOrDeny>()
-        b.hold(tab, session, request.isDirectNavigation) { ok ->
+        b.hold(tab, session, request.isDirectNavigation) { decision ->
+            val ok = decision != GateDecision.CANCEL
             if (ok && elsewhere) b.setDesktop(tab, host in store.desktopSites)
             r.complete(if (ok) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
         }
