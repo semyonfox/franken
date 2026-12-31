@@ -181,6 +181,7 @@ fun BrowserScreen(b: Browser) {
             // a dialog the page is waiting on goes before the page does
             b.dismissDialog() -> {}
             b.fullscreen -> tab?.session?.exitFullScreen()
+            tab != null && b.dismissRefusal(tab) -> {}
             tab?.canBack == true -> b.goBack(tab)
             tab != null && (tab.fromApp || tab.custom) -> b.closeAppTab(tab)
             tab != null && !tab.isBlank && b.tabsIn(tab.private).size > 1 -> b.close(tab)
@@ -214,19 +215,20 @@ fun BrowserScreen(b: Browser) {
                 // the animation target, not the animated inset, so the page resizes once rather than every frame
                 val imeTarget = WindowInsets.imeAnimationTarget.getBottom(density)
                 val keyboard = imeTarget > 0 && !ui.editing && !ui.finding
+                val refused = tab?.let { b.refused(it) }
                 val barArea = !top && !b.fullscreen
                 val bottomBar = barArea && !keyboard
                 // max stays put while the keyboard is up so gecko doesn't reflow, the bar just counts as hidden
                 val maxBarPx = if (barArea) with(density) { (BAR + pad + navBottom).roundToPx() } else 0
                 Box(Modifier.fillMaxSize().padding(bottom = if (keyboard) with(density) { imeTarget.toDp() } else 0.dp)) {
                     PageView(
-                        b, tab, hidden = locked || covered,
+                        b, tab.takeIf { refused == null }, hidden = locked || covered,
                         bottomBarPx = { if (bottomBar) with(density) { (barH.value + pad + navBottom).roundToPx() } else 0 },
                         maxBarPx = maxBarPx,
                     )
                 }
                 if (tab != null && tab.isBlank) NewTabPage(b, ui, bottomPad = if (top) 0.dp else BAR + pad + navBottom)
-                else if (tab != null && !locked && b.refused(tab)) BlockerFailed(b, tab, bottomPad = if (top) 0.dp else BAR + pad + navBottom)
+                else if (!locked && refused != null) BlockerFailed(refused, bottomPad = if (top) 0.dp else BAR + pad + navBottom)
                 else if (tab != null && b.bare(tab)) Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
                 if (tab != null && !b.fullscreen) {
                     PageProgress(
@@ -308,10 +310,7 @@ fun PageView(b: Browser, tab: Tab?, hidden: Boolean, bottomBarPx: () -> Int, max
             // a locked private page stays out of talkback's reach as well as out of sight
             r.importantForAccessibility = if (hidden) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             val v = b.view
-            if (v.session !== session) {
-                if (v.session != null) v.releaseSession()
-                if (session != null) v.setSession(session)
-            }
+            v.showPage(session)
             // the bar floats over the page. gecko lays fixed elements out above the full bar and wants to be
             // told how much of it is currently hidden, not how much shows
             if (v.getTag(R.id.franken_bar_max) != maxBarPx) {
@@ -359,9 +358,9 @@ fun BlockerNote(b: Browser, tab: Tab?) {
     }
 }
 
-// stands in for the page when the blocker didn't start and the tab has nothing else to show
+// stands in for the page when the blocker didn't start
 @Composable
-private fun BlockerFailed(b: Browser, tab: Tab, bottomPad: Dp) {
+internal fun BlockerFailed(request: Blocker.Waiter, bottomPad: Dp = 0.dp) = androidx.compose.runtime.key(request) {
     Column(
         Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(bottom = bottomPad)
             .verticalScroll(rememberScrollState()).padding(24.dp),
@@ -373,7 +372,8 @@ private fun BlockerFailed(b: Browser, tab: Tab, bottomPad: Dp) {
             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             color = MaterialTheme.colorScheme.onBackground, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium,
         )
-        Button(onClick = { b.reload(tab) }) { Text("Try again") }
+        Button(onClick = request::retry) { Text("Try again") }
+        TextButton(onClick = request::openOnce) { Text("Open once with ads", textAlign = TextAlign.Center) }
     }
 }
 

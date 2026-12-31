@@ -9,7 +9,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
-import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -19,15 +18,14 @@ import org.mozilla.geckoview.WebExtensionController
 // the bridge's name for a level
 private val BlockLevel.id get() = name.lowercase()
 
+internal enum class GateDecision { READY, OPEN_ONCE, CANCEL }
+
 /**
  * Native ad block. uBlock Origin runs inside Gecko as a hidden built-in extension,
  * and this class drives it through the franken bridge (blocker/franken-bridge.js).
  */
 class Blocker(private val runtime: GeckoRuntime) {
     var ready by mutableStateOf(false)
-        private set
-    // a page is waiting at the gate, for a note on screen
-    var holding by mutableStateOf(false)
         private set
     private var ext: WebExtension? = null
     private var port: WebExtension.Port? = null
@@ -36,9 +34,38 @@ class Blocker(private val runtime: GeckoRuntime) {
     private val queued = ArrayList<JSONObject>()
     private var level: BlockLevel = BlockLevel.STANDARD
 
-    private class Waiter(val result: GeckoResult<AllowOrDeny>, val failed: () -> Unit) {
+    // a failed request leaves the queue. only a tap can let it through or put it back in
+    internal inner class Waiter(val byApp: Boolean, private val failed: () -> Unit) {
+        val result = GeckoResult<GateDecision>()
+        var refused by mutableStateOf(false)
+            private set
         // how far ublock got while this page waited, 1 is connected and 2 is ready
         var stage = 0
+
+        fun refuse() {
+            refused = true
+            failed()
+        }
+
+        fun retry() {
+            if (!refused) return
+            refused = false
+            if (filtered) result.complete(GateDecision.READY) else enqueue(this)
+        }
+
+        fun openOnce() {
+            if (!refused) return
+            refused = false
+            result.complete(GateDecision.OPEN_ONCE)
+        }
+
+        fun cancel() {
+            if (!refused && !waiting.remove(this)) return
+            refused = false
+            main.removeCallbacksAndMessages(this)
+            // never an exception, gecko loads the page anyway when a page's own navigation gets one
+            result.complete(GateDecision.CANCEL)
+        }
     }
     private val waiting = ArrayList<Waiter>()
     // the level ublock has confirmed over the current port, null while it's still loading lists
@@ -57,22 +84,22 @@ class Blocker(private val runtime: GeckoRuntime) {
     }
 
     /**
-     * Holds a page until ublock filters with the chosen lists. Allows at once when it already does or blocking is off.
-     * Denies when ublock gets no further for GATE_MS or as soon as it's known to have failed, then runs [failed] so the
-     * page can say so. Connecting and getting ready each restart that wait once, so it's never over three times GATE_MS.
-     * Asking again tries again, so only do that from a tap. Main thread only, after the session is open: gecko starts
-     * extensions when the first one opens.
+     * Null means ublock already filters with the chosen lists or blocking is off. Otherwise keep the original
+     * request, including a form's POST body, until filtering starts or the user decides. Cancel it when replaced.
+     * Connecting and getting ready each restart the timer once. Main thread only, after the session is open.
      */
-    fun gate(failed: () -> Unit): GeckoResult<AllowOrDeny> {
-        if (filtered) return GeckoResult.allow()
+    internal fun gate(byApp: Boolean, failed: () -> Unit): Waiter? {
+        if (filtered) return null
+        return Waiter(byApp, failed).also(::enqueue)
+    }
+
+    private fun enqueue(w: Waiter) {
         Perf.mark("blocker_gate", "hold")
-        val w = Waiter(GeckoResult(), failed)
+        w.stage = 0
         waiting += w
-        holding = true
         startTimer(w)
         // these do nothing while they're already under way, so it only matters after a failure
         if (ext == null) load() else { applyEnabled(); sync() }
-        return w.result
     }
 
     // gecko starts extensions when the first session opens, so this opens one nobody sees until ublock is up
@@ -105,12 +132,9 @@ class Blocker(private val runtime: GeckoRuntime) {
         if (waiters.isEmpty()) return
         Perf.mark("blocker_gate", if (ok) "open" else "denied")
         waiting -= waiters.toSet()
-        holding = waiting.isNotEmpty()
         waiters.forEach {
             main.removeCallbacksAndMessages(it)
-            // never an exception, gecko loads the page anyway when a page's own navigation gets one
-            it.result.complete(if (ok) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
-            if (!ok) it.failed()
+            if (ok) it.result.complete(GateDecision.READY) else it.refuse()
         }
     }
 
