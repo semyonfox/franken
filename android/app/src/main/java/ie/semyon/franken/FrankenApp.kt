@@ -35,7 +35,7 @@ class FrankenApp : Application() {
         runtime?.let { return it }
         val r = Perf.section("runtime.create") { createRuntime(store) }
         runtime = r
-        blocker = Blocker(r).also { it.install(store.settings.blockLevel) }
+        blocker = Blocker(this, r).also { it.install(store.settings.blockLevel) }
         return r
     }
 
@@ -108,6 +108,9 @@ class FrankenApp : Application() {
                 // the ui thread waits on the gpu process to resume the page surface. gecko only kills a hung one after
                 // 10 s, past android's 5 s input anr, so give up and restart it sooner
                 "  layers.gpu-process.ipc_reply_timeout_ms: 3000\n" +
+                // a hidden page's timers are slowed down, its workers' only with this. firefox has it on in nightly so
+                // far. a page that's playing sound is left alone
+                "  dom.workers.throttling.enabled: true\n" +
                 // tools/bench tries gecko prefs without a rebuild, lines like "  some.pref: value"
                 (if (BuildConfig.BENCH) File(filesDir, "bench-prefs.yaml").takeIf { it.exists() }?.readText().orEmpty() else ""),
         )
