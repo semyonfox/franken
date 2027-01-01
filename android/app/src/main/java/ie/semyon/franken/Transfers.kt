@@ -363,7 +363,8 @@ class Transfers(private val app: FrankenApp) {
 
     fun reconcile() {
         val wait = waitingFor()
-        val needsObserver = items.any { it.needsNetwork }
+        // a paused or failed one has nothing to wait for, unless the page's own connection is still open for it
+        val needsObserver = items.any { it.needsNetwork && (it.state in UNFINISHED || it.incoming != null) }
         if (needsObserver != observing) {
             if (needsObserver) network.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
             else network.unregisterNetworkCallback(callback)

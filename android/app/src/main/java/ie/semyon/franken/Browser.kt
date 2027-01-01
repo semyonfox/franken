@@ -208,9 +208,15 @@ class Browser(
     }
 
     fun closeAppTab(tab: Tab) {
-        close(tab)
+        close(tab, leaving = tab.fromApp)
         // a popup goes back to its opener. only the original tab returns to the calling app
-        if (tab.fromApp) activity.moveTaskToBack(true)
+        if (tab.fromApp && !activity.moveTaskToBack(true)) openActive()
+    }
+
+    // for a tab that was selected while nobody could see it
+    fun openActive() {
+        if (!foreground || covered) return
+        active?.takeIf { !it.isBlank }?.let { ensureSession(it).setActive(true) }
     }
 
     fun newTab(url: String? = null, private: Boolean = active?.private ?: false, select: Boolean = true, desktop: Boolean = false): Tab {
@@ -241,7 +247,8 @@ class Browser(
         store.save()
     }
 
-    fun select(tab: Tab) {
+    // without open the page waits until somebody can see it, see openActive
+    fun select(tab: Tab, open: Boolean = true) {
         val prev = active
         if (prev === tab) return
         prev?.session?.let(::dismissFrom)
@@ -258,10 +265,7 @@ class Browser(
         active = tab
         tab.lastUsed = System.currentTimeMillis()
         applyTextScale()
-        if (!tab.isBlank) {
-            val s = ensureSession(tab)
-            s.setActive(true)
-        }
+        if (open && !tab.isBlank) ensureSession(tab).setActive(true)
         tab.session?.let { runtime.webExtensionController.setTabActive(it, true) }
         activity.onActiveTabChanged()
         activity.refreshPip()
@@ -299,7 +303,7 @@ class Browser(
         tab.uploadDir = null
     }
 
-    fun close(tab: Tab, remember: Boolean = !tab.custom) {
+    fun close(tab: Tab, remember: Boolean = !tab.custom, leaving: Boolean = false) {
         val index = store.tabs.indexOf(tab)
         if (index < 0) return
         val wasActive = active === tab
@@ -317,7 +321,8 @@ class Browser(
                 ?: tabsIn(tab.private).minByOrNull { kotlin.math.abs(store.tabs.indexOf(it) - index) }
                 ?: tabsIn(false).maxByOrNull { it.lastUsed }
             active = null
-            select(next ?: newTab(private = false, select = false).also { lastTabClosed++ })
+            // behind the switcher the next card may be swiped away as well, and nobody sees it once franken is left
+            select(next ?: newTab(private = false, select = false).also { lastTabClosed++ }, open = foreground && !covered && !leaving)
         }
         undo = if (remember) Undo(tab, index, wasActive) else null
         store.save()
@@ -774,7 +779,7 @@ class Browser(
         set(v) {
             if (field == v) return
             field = v
-            active?.let { t -> if (t.id !in playing) t.session?.setActive(!v) }
+            if (!v) openActive() else active?.let { t -> if (t.id !in playing) t.session?.setActive(false) }
         }
 
     // ---- downloads ----------------------------------------------------------
