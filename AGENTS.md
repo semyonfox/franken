@@ -15,6 +15,7 @@ Before a product, interface, privacy or performance decision, read `docs/princip
 - Tabs and installed sites (`SiteApps.kt`) are two hosts for the same engine. What both need goes in `GeckoHost.kt` or `PagePermissions.kt`, never copied.
 - `android/tools/prepare-ublock.sh` downloads uBlock and Readability into `app/src/main/assets/ublock/`. That folder is gitignored, so run it once before the first build.
 - `android/tools/bench/` holds the startup and memory benchmarks. They run against the `bench` build type.
+- `android/tools/bench/battery.py` measures CPU, bytes per host and wakeups with Franken on screen and then away. Run it on the machine with the emulator. It needs `bench.py` beside it, `tshark`, `ffmpeg` and a rooted emulator. Don't build on a boat while two emulators run there, because 16 GB isn't enough and one of them gets killed.
 - `scripts/boat/` builds and tests on boat.dev sandboxes.
 - `docs/DESIGN.md` has the design rules and why the engine and blocker were chosen. Read it before adding a feature.
 - `docs/FEATURES.md` lists what has shipped. Update it when a feature is added or dropped.
