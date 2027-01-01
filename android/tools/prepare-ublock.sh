@@ -41,6 +41,11 @@ m = json.load(open(path))
 for p in ("nativeMessaging", "geckoViewAddons"):
     if p not in m["permissions"]:
         m["permissions"].append(p)
+m["content_scripts"].append({
+    "matches": ["http://*/*", "https://*/*", "file://*/*"],
+    "js": ["/js/franken-hidden-video.js"],
+    "all_frames": True, "match_about_blank": True, "run_at": "document_start",
+})
 json.dump(m, open(path, "w"), indent=2)
 PY
 grep -q franken-bridge "$NEW/background.html"
