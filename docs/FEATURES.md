@@ -47,6 +47,7 @@ What still needs checking on a real phone is in [HANDOFF.md](HANDOFF.md).
 
 - uBlock Origin is built in, with Off, Standard and Strict levels. Pages wait until it's filtering, so the first page after an install is covered too.
 - If uBlock can't start, you can try again or open just that page with ads. Your blocking settings stay the same. *(Unreleased)*
+- Block lists update together once a day, on Wi-Fi with Franken on screen. On mobile data they wait, for three days at most. *(Unreleased)*
 - Standard also hides cookie banners. Strict adds pop-ups, chat widgets, newsletters and app banners.
 - Gecko's strict tracking protection runs alongside it.
 - Website settings hold the ad block switch, permissions, dark pages, desktop mode, text size and saved data for that site. *(Arc Search, Edge)*
@@ -59,6 +60,7 @@ What still needs checking on a real phone is in [HANDOFF.md](HANDOFF.md).
 - Reader mode, find in page, text size per site, and read aloud with the phone's own voice.
 - Page translation on the phone, using Firefox's language models.
 - Background audio with media controls, and picture in picture.
+- A video without sound pauses when you leave the page and plays on when you come back. *(Chrome)* *(Unreleased)*
 
 ## Files
 
