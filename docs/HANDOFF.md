@@ -2,6 +2,60 @@
 
 The newest release comes first, then the older ones, requests, and what is parked. Version numbers and hashes refer to the ARM64 APK.
 
+## For the next release: CPU and data while off screen
+
+Not released. Everything here was measured with `android/tools/bench/battery.py` on two equal Android 14 emulators on mobile data, with the code before this change (`eae2327`) as "old".
+
+One hour with about a minute of use: a busy page opened for 20 seconds, then two more looks at it, each followed by 20 minutes away. The page has a silent video, an animation, a live connection, a request every 15 seconds and a worker. Old and new ran side by side and swapped emulators every round.
+
+| | Old, three runs | New, three runs |
+| --- | --- | --- |
+| CPU in 59 minutes off screen | 321, 388 and 371 s | 30, 29 and 25 s |
+| CPU in about a minute on screen | 55, 63 and 64 s | 54, 59 and 61 s |
+
+Android kept Franken running for 10 to 19 minutes after most visits before freezing it, and sometimes for the whole 20, because nothing else was opened. On a phone that depends on the maker and on what else is used.
+
+The same pages with 11 minutes away in all, on the final build, with the bytes counted by the emulator's firewall:
+
+| | Old, three runs | New, three runs |
+| --- | --- | --- |
+| CPU off screen | 86, 145 and 115 s | 9, 13 and 9 s |
+| Received | 5.38, 5.37 and 5.36 MB | 5.29, 5.30 and 5.29 MB |
+| Of that, not from the test page | 126, 117 and 107 kB | 37, 39 and 38 kB |
+
+The page itself is nearly all of the data, and it's the same in both. A new install still fetches about 27 MB in its first two minutes, mostly Safe Browsing and Mozilla's certificate data, which this leaves alone.
+
+### What changed
+
+- **Silent videos stop while nobody can see them** and play on when the page is seen again (`blocker/franken-hidden-video.js`). A muted video cost 9.5 s of CPU in a minute off screen, now 0.5 s. Anything with sound, a live stream or a page playing sound is left alone.
+- **A hidden page's workers get slower timers**, as in Firefox Nightly (`dom.workers.throttling.enabled`). Only timers are slowed. A busy worker went from 15.1 to 2.0 s a minute.
+- **Block lists update together**, at most once a day, on Wi-Fi with Franken on screen. Past three days they update on any connection. A list that never arrived counts as due. uBlock used to check every hour and rebuild its engine after every small patch. "Update now" works as before.
+- **No page loads that nobody will see.** The next tab used to load after closing a link opened from another app, and behind the tab switcher.
+- **Paused and failed downloads** no longer keep listening for network changes.
+
+### What was tested
+
+- **Kept working off screen:** a 20 MB upload with no bytes missing, a 67 MB download, a call, a muted call, a listen-only call, web audio, a player with sound, and picture in picture.
+- **Given back:** the camera, microphone and location 15 seconds after closing the tab. After leaving the app, location stops within 15 seconds, and Android cuts off the camera and microphone after about a minute.
+- **A half-written form** was still there after 90 seconds in another app, with Android's freezer on. Private tabs came back without reloading.
+- **List updates:** nothing fetched at 13 or 24 hours on mobile data, one update past three days. With no connection the try didn't count as an update, and the next one came after four hours.
+- **The first page after an install** was filtered in 9 of 9 installs.
+- **Cold start** is the same. Over 40 starts of each build, swapped every four, the new one was 10 ms faster, with a 95% range from 137 ms faster to 141 ms slower.
+
+Not tested: any physical phone, and battery use, which an emulator can't show. Moving the emulator's clock makes lists look old but doesn't put newer ones on the servers, so the tables understate list data. An update past three days was 2.3 MB.
+
+### Tried and dropped
+
+- Gecko's `suspendMediaWhenInactive`. It raced with Android taking the page's surface away, and it also stopped listen-only calls and the next song.
+- Skipping media position reports that match what the notification already shows. The gain was inside the noise.
+- Keeping what has arrived of Mozilla's revocation files when Franken is killed. Gecko's cache keeps nearly all of it already. Killed with 11.6 or 15.4 of 18 MB in, it fetched 5.6 and 4.9 MB the next day.
+
+### Known gaps
+
+- Silent videos inside shadow DOM, and all of them with ad blocking off, keep playing off screen as before.
+- Turning ad blocking off in Settings leaves a silent video on the open page paused until it's tapped or reloaded.
+- The camera and microphone stay on when switching to another tab, which calls need.
+
 ## Current release, 0.2.20
 
 0.2.20 (versionCode 23) went live on the usual download link and as [a GitHub release](https://github.com/semyonfox/franken/releases/tag/v0.2.20) on 29 December 2026 at 21:38 UTC. It adds open tabs and most visited sites to the new tab page, and it's the first version with Franken's own release key. Physical phone checks are still due.

@@ -10,6 +10,7 @@ import './commands.js';
 import './messaging.js';
 import './storage.js';
 import µb from './background.js';
+import io from './assets.js';
 import { onlyOn, withoutHidden } from './franken-hidden.js';
 
 const DEFAULT_LISTS = [
@@ -224,12 +225,83 @@ whenReady().then(() => {
     }, SELFIE_DELAY_S * 1000);
 });
 
+// one list expires every 12 hours and most get small patches every 5, and after any of them ublock rebuilds the whole
+// engine from every list, seconds of cpu on a phone. so they're fetched together, once a day at most, while franken is
+// on screen and off mobile data. past three days they're fetched whatever the phone is doing
+const DAY_MS = 86_400_000;
+const LISTS_KEY = 'franken-lists-updated';
+const MAX_LIST_AGE_MS = 3 * DAY_MS;
+// even a try that reaches nothing makes ublock rebuild its engine, and ublock would have another go every hour
+const TRIED_KEY = 'franken-lists-tried';
+const RETRY_MS = 4 * 3_600_000;
+
+// a clock that was set back would otherwise hold updates off until it catches up
+const since = key => {
+    const age = Date.now() - Number(localStorage.getItem(key));
+    return age < 0 ? MAX_LIST_AGE_MS : age;
+};
+
+const phoneWaiters = [];
+const answerPhone = answer => phoneWaiters.splice(0).forEach(resolve => resolve(answer));
+const askPhone = () => new Promise(resolve => {
+    if (!appPort) { return resolve({ front: false, metered: true }); }
+    phoneWaiters.push(resolve);
+    appPort.postMessage({ type: 'phone' });
+});
+
+// one that has never arrived leaves a hole, which isn't the same as being a day old
+const listMissing = async () => {
+    const lists = await io.metadata();
+    return µb.selectedFilterLists.some(key => lists[key]?.hasRemoteURL && !lists[key].hasLocalURL && !lists[key].cached);
+};
+
+const listsDue = async () => {
+    const age = since(LISTS_KEY);
+    if (age < DAY_MS || since(TRIED_KEY) < RETRY_MS) { return false; }
+    if (age >= MAX_LIST_AGE_MS || await listMissing()) { return true; }
+    const { front, metered } = await askPhone();
+    return front && !metered;
+};
+
+// the lists in the apk count as a day old, so a first run gets new ones at once on wi-fi and within two days otherwise
+if (localStorage.getItem(LISTS_KEY) === null) { localStorage.setItem(LISTS_KEY, String(Date.now() - DAY_MS)); }
+
+const { updateStart } = io;
+io.updateStart = async function(details) {
+    // now means somebody pressed update
+    if (details.now !== true && !await listsDue()) { return µb.scheduleAssetUpdater(); }
+    localStorage.setItem(TRIED_KEY, String(Date.now()));
+    updateStart.call(this, details);
+};
+// ublock starts two seconds in when a list is twice as old as it should be, in the middle of the first page. only lists
+// past the limit are worth that
+const { scheduleAssetUpdater } = µb;
+µb.scheduleAssetUpdater = function(details = {}) {
+    const late = µb.hiddenSettings.autoUpdateDelayAfterLaunch * 1000;
+    const hurried = details.auto === true && details.updateDelay < late && since(LISTS_KEY) < MAX_LIST_AGE_MS;
+    return scheduleAssetUpdater.call(this, hurried ? { ...details, updateDelay: late } : details);
+};
+whenReady().then(() => {
+    // the lists come from different servers, and the phone's radio stays on until the last one is in
+    µb.hiddenSettings.autoUpdateAssetFetchPeriod = 1;
+    const arrived = new Set();
+    io.addObserver((topic, { assetKey, assetKeys, content }) => {
+        if (topic === 'after-asset-updated' && content) { arrived.add(assetKey); }
+        if (topic !== 'after-assets-updated') { return; }
+        // ublock also names the lists it couldn't fetch here. one dead server shouldn't keep the rest from counting
+        const got = assetKeys.filter(key => arrived.has(key)).length;
+        if (got > 0 && got * 2 >= assetKeys.length) { localStorage.setItem(LISTS_KEY, String(Date.now())); }
+        arrived.clear();
+    });
+});
+
 // the app may not have registered its message delegate yet when ublock starts, so retry
 let attempts = 0;
 const connect = () => {
     const port = browser.runtime.connectNative('franken');
     appPort = port;
     port.onMessage.addListener(async msg => {
+        if (msg.type === 'phone') { return answerPhone(msg); }
         let result;
         try {
             result = await handle(msg);
@@ -239,6 +311,8 @@ const connect = () => {
         port.postMessage({ id: msg.id, result });
     });
     port.onDisconnect.addListener(() => {
+        appPort = null;
+        answerPhone({ front: false, metered: true });
         if (attempts++ < 30) { setTimeout(connect, 1000); }
     });
     const tell = type => port.postMessage({

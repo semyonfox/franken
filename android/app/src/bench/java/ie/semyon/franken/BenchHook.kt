@@ -99,6 +99,8 @@ class BenchHook : ContentProvider() {
                     "closed=${store.closed.size} heapKb=$heapKb stateBytes=$state threads=${Thread.activeCount()}"
             }
             "flush" -> { store.flush(); "ok" }
+            // "site|what", as if its permission question had been answered with always allow
+            "allow" -> { val (host, what) = arg.split("|"); store.setSitePerm(host, what, ALLOW); "ok" }
             "blocklevel" -> { val l = BlockLevel.valueOf(arg); store.settings.blockLevel = l; b.blocker.setLevel(l); store.flush(); "ok" }
             else -> "unknown"
         }

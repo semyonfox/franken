@@ -1,5 +1,8 @@
 package ie.semyon.franken
 
+import android.app.ActivityManager
+import android.content.Context
+import android.net.ConnectivityManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -24,7 +27,7 @@ internal enum class GateDecision { READY, OPEN_ONCE, CANCEL }
  * Native ad block. uBlock Origin runs inside Gecko as a hidden built-in extension,
  * and this class drives it through the franken bridge (blocker/franken-bridge.js).
  */
-class Blocker(private val runtime: GeckoRuntime) {
+class Blocker(private val app: Context, private val runtime: GeckoRuntime) {
     var ready by mutableStateOf(false)
         private set
     private var ext: WebExtension? = null
@@ -180,6 +183,7 @@ class Blocker(private val runtime: GeckoRuntime) {
                     if (this@Blocker.port !== port) return
                     val m = message as? JSONObject ?: return
                     if (m.optString("type") == "selfie") { Perf.mark("blocker_selfie", m.optInt("ms")); return }
+                    if (m.optString("type") == "phone") { port.postMessage(phone()); return }
                     if (m.optString("type") == "ready") {
                         Perf.mark("blocker_ready", m.optString("after").replace(" ", "_"))
                         ready = true
@@ -205,6 +209,14 @@ class Blocker(private val runtime: GeckoRuntime) {
                 }
             })
         }
+    }
+
+    // what the bridge needs to know before it fetches new lists
+    private fun phone(): JSONObject {
+        val me = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
+        return JSONObject().put("type", "phone")
+            .put("front", me.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND)
+            .put("metered", app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)
     }
 
     // the answer comes once the lists are loaded. one at a time: ublock would call a level unchanged as soon as it's

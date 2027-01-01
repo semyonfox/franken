@@ -624,6 +624,7 @@ class MainActivity : FragmentActivity() {
         front = true
         askForPermissions()
         refreshPip()
+        browser.openActive() // android can come back here without onStart
     }
 
     override fun onPause() {
